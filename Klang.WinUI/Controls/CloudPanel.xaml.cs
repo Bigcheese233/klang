@@ -31,7 +31,7 @@ public sealed class CloudEntry
 public sealed partial class CloudPanel : UserControl
 {
     private readonly ObservableCollection<CloudEntry> _entries = new();
-    private readonly ObservableCollection<TrackItem> _tracks = new();
+    private readonly BulkObservableCollection<TrackItem> _tracks = new();
     private readonly DispatcherQueueTimer _qrTimer;
     private string _qrKey = "";
     private bool _qrBusy;
@@ -71,7 +71,11 @@ public sealed partial class CloudPanel : UserControl
             SourceSwitchGrid.Children.Add(seg);
             var s = src;
             // 只有当前显示的来源变化才刷新界面；封面缓存不分来源，都要通知主窗口
-            s.LoginChanged += () => DispatcherQueue.SafeEnqueue(() => { if (s == Svc) UpdateView(); });
+            s.LoginChanged += () => DispatcherQueue.SafeEnqueue(() =>
+            {
+                if (!s.IsLoggedIn) CloudListCache.Clear(s.Key);   // 退出（或登录失效）后不该再看到这个账号的歌单
+                if (s == Svc) UpdateView();
+            });
             s.CoverCached += t => DispatcherQueue.SafeEnqueue(() => CoverReady?.Invoke(t));
         }
         ApplySourceUi();
@@ -379,6 +383,9 @@ public sealed partial class CloudPanel : UserControl
                 });
             }
             HideBusy();
+            // 后台先把“我喜欢的音乐”拉好：最常打开的歌单，点开时就不用等
+            if (playlists.FirstOrDefault(p => p.IsLiked) is { } liked)
+                _ = FetchAsync(PlaylistKey(src, liked.Id), () => src.GetPlaylistTracksAsync(liked.Id)).ContinueWith(_ => { }, TaskScheduler.Default);
         }
         catch (Exception ex)
         {
@@ -400,9 +407,37 @@ public sealed partial class CloudPanel : UserControl
     private async void HomeList_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not CloudEntry entry) return;
+        var src = Svc;
+        // 每日推荐按天缓存（第二天就是另一份）
+        string key = entry.IsDaily ? $"{src.Key}_daily_{DateTime.Now:yyyyMMdd}" : PlaylistKey(src, entry.PlaylistId);
         await ShowTracksAsync(entry.Title, () => entry.IsDaily
-            ? Svc.GetDailyRecommendAsync()
-            : Svc.GetPlaylistTracksAsync(entry.PlaylistId));
+            ? src.GetDailyRecommendAsync()
+            : src.GetPlaylistTracksAsync(entry.PlaylistId), key);
+    }
+
+    private static string PlaylistKey(ICloudSource src, string playlistId) => $"{src.Key}_pl_{playlistId}";
+
+    // 正在取的列表：同一个歌单同时只发一次请求（后台预取还没回来时用户点开，就等同一个结果）
+    private readonly Dictionary<string, Task<List<TrackItem>>> _inflight = new();
+
+    /// <summary>取最新的列表，成功（有内容）后存进缓存。界面线程调用。</summary>
+    private Task<List<TrackItem>> FetchAsync(string key, Func<Task<List<TrackItem>>> loader)
+    {
+        if (_inflight.TryGetValue(key, out var running)) return running;
+        var task = FetchCoreAsync(key, loader);
+        _inflight[key] = task;
+        return task;
+    }
+
+    private async Task<List<TrackItem>> FetchCoreAsync(string key, Func<Task<List<TrackItem>>> loader)
+    {
+        try
+        {
+            var list = await loader();
+            if (list.Count > 0) CloudListCache.Save(key, list);
+            return list;
+        }
+        finally { _inflight.Remove(key); }
     }
 
     /// <summary>搜索云端歌曲（由主搜索框回车触发）。</summary>
@@ -412,25 +447,45 @@ public sealed partial class CloudPanel : UserControl
         return ShowTracksAsync(L.F("搜索：{0}", keyword.Trim()), () => Svc.SearchAsync(keyword));
     }
 
-    private async Task ShowTracksAsync(string title, Func<Task<List<TrackItem>>> loader)
+    /// <summary>
+    /// 打开一个列表。有缓存（cacheKey 不为空且打开过）时先显示缓存，再在后台取最新的，
+    /// 歌或顺序变了才换上；取失败时保留缓存并提示。
+    /// </summary>
+    private async Task ShowTracksAsync(string title, Func<Task<List<TrackItem>>> loader, string? cacheKey = null)
     {
         int seq = ++_requestSeq;
         _inTracksMode = true;
         TracksHeaderText.Text = title;
-        _tracks.Clear();
-        UpdateView();
-        ShowBusy(L.T("正在加载…"), spinning: true);
+        var cached = cacheKey != null ? CloudListCache.Load(cacheKey) : null;
+        if (cached != null)
+        {
+            _tracks.ReplaceAll(cached);
+            UpdateView();
+            HideBusy();
+        }
+        else
+        {
+            _tracks.Clear();
+            UpdateView();
+            ShowBusy(L.T("正在加载…"), spinning: true);
+        }
         try
         {
-            var list = await loader();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var list = cacheKey != null ? await FetchAsync(cacheKey, loader) : await loader();
             if (seq != _requestSeq) return; // 已被更新的请求取代
-            foreach (var t in list) _tracks.Add(t);
-            if (list.Count == 0) ShowBusy(L.T("无内容（可能未登录，或无搜索结果）"));
+            bool changed = cached == null || !CloudListCache.SameTracks(cached, list);
+            if (changed && (list.Count > 0 || cached == null)) _tracks.ReplaceAll(list);
+            CrashReporter.Note($"云端列表「{title}」：{list.Count} 首，{clock.ElapsedMilliseconds} ms" + (cached != null ? (changed ? "（先显示缓存，已更新）" : "（先显示缓存，没有变化）") : ""));
+            if (_tracks.Count == 0) ShowBusy(L.T("无内容（可能未登录，或无搜索结果）"));
             else HideBusy();
         }
         catch (Exception ex)
         {
-            if (seq == _requestSeq) ShowBusy(L.T("加载失败：") + ex.Message);
+            App.LogError("Cloud list", $"{title}: {ex.GetType().Name}: {ex.Message}" + (ex.InnerException != null ? $" <- {ex.InnerException.GetType().Name}: {ex.InnerException.Message}" : ""));
+            if (seq != _requestSeq) return;
+            if (cached != null) ShowToast(L.T("更新失败，显示的是上次的内容"));
+            else ShowBusy(L.T("加载失败：") + ex.Message);
         }
     }
 

@@ -57,7 +57,17 @@ public sealed class NeteaseClient
 
     public NeteaseClient()
     {
-        _http = new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = true })
+        _http = new HttpClient(new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = true,
+            // 以前没开压缩：歌单详情这种大响应（几百首歌的完整信息）全按原文传，慢得多
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            // 服务器会悄悄关掉闲置的连接，再拿来用就会“发送请求时出错”；闲置一会儿就不再复用
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(3),   // 实测闲置 4 秒左右再用就会失败
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+        })
         {
             Timeout = TimeSpan.FromSeconds(20)
         };
@@ -146,15 +156,30 @@ public sealed class NeteaseClient
         payload ??= new JsonObject();
         string csrf = CsrfToken;
         payload["csrf_token"] = csrf;
-
-        var form = new FormUrlEncodedContent(NeteaseCrypto.Weapi(payload.ToJsonString()));
+        var body = NeteaseCrypto.Weapi(payload.ToJsonString());
         var url = $"{Host}{path}?csrf_token={Uri.EscapeDataString(csrf)}";
-        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = form };
-        req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        req.Headers.TryAddWithoutValidation("Referer", Host);
-        req.Headers.TryAddWithoutValidation("Cookie", CookieHeader());
 
-        using var rsp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        // 连接被服务器断开（复用了失效的连接）这类发送失败重试一次；超时和取消不重试
+        HttpResponseMessage rsp;
+        for (int attempt = 0; ; attempt++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(body) };
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            req.Headers.TryAddWithoutValidation("Referer", Host);
+            req.Headers.TryAddWithoutValidation("Cookie", CookieHeader());
+            // 实测复用上一个请求的连接几乎总是失败（隔 2 秒也一样），失败再重试反而多花 1~2 秒：每次都用新连接
+            req.Headers.ConnectionClose = true;
+            try
+            {
+                rsp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+                break;
+            }
+            catch (HttpRequestException ex) when (attempt == 0 && !ct.IsCancellationRequested)
+            {
+                App.LogError("Netease request (retrying)", $"{path}: {ex.Message}");
+            }
+        }
+        using var _ = rsp;
         AbsorbSetCookie(rsp);
         var text = await rsp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         try
