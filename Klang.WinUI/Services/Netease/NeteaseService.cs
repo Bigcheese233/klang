@@ -385,14 +385,35 @@ public sealed class NeteaseService : ICloudSource
     }
 
     public async Task<List<TrackItem>> SearchAsync(string keyword, int limit = 50)
+        => await TrySearchAsync(keyword, limit) ?? new();
+
+    /// <summary>
+    /// 搜索；请求失败（网络错误、被限流、接口返回错误码）时返回 null，和“搜到 0 首”区分开。
+    /// 自动补全靠这个判断要不要稍后重试：以前失败也当成“没搜到”，歌曲被标成已查过，再也不会补。
+    /// </summary>
+    public async Task<List<TrackItem>?> TrySearchAsync(string keyword, int limit = 50)
     {
         var kw = (keyword ?? "").Trim();
         if (kw.Length == 0) return new();
-        var res = await _client.WeapiAsync("/weapi/search/get", new JsonObject
+        JsonNode? res;
+        try
         {
-            ["s"] = kw, ["type"] = "1", ["limit"] = limit.ToString(), ["offset"] = "0"
-        });
-        if ((int?)res?["code"] != 200) return new();
+            res = await _client.WeapiAsync("/weapi/search/get", new JsonObject
+            {
+                ["s"] = kw, ["type"] = "1", ["limit"] = limit.ToString(), ["offset"] = "0"
+            });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            App.LogError("Netease search", ex.Message);
+            return null;
+        }
+        int code = (int?)res?["code"] ?? 0;
+        if (code != 200)
+        {
+            App.LogError("Netease search", $"code {code}");
+            return null;
+        }
         var songs = res!["result"]?["songs"]?.AsArray();
         if (songs == null || songs.Count == 0) return new();
 

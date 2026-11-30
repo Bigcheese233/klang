@@ -1176,10 +1176,12 @@ public class LibraryService
                 bitrate = prop.AudioBitrate;
             }
 
-            // 提取内嵌专辑封面图
-            if (tag?.Pictures != null && tag.Pictures.Length > 0)
+            // 提取内嵌专辑封面图。Pictures 里不一定都是图片：TagLib 把 GEOB 等附件也放在这里
+            // （某些商店下载的文件带这种数据），存下来会变成打不开的“封面”，又让自动补全以为已经有封面
+            var pic = tag?.Pictures?.FirstOrDefault(p => p.Type != TagLib.PictureType.NotAPicture && LooksLikeImage(p.Data?.Data));
+            if (pic != null)
             {
-                coverPath = SaveCoverToCache(tag.Pictures[0], filePath);
+                coverPath = SaveCoverToCache(pic, filePath);
             }
 
             // 若无内嵌封面，检测同目录下常见封面图文件 (cover.jpg, folder.jpg 等)
@@ -1253,6 +1255,29 @@ public class LibraryService
         return extUpper;
     }
 
+    /// <summary>按文件头判断是不是常见图片（JPEG / PNG / GIF / BMP / WebP）。</summary>
+    internal static bool LooksLikeImage(byte[]? b)
+    {
+        if (b == null || b.Length < 12) return false;
+        if (b[0] == 0xFF && b[1] == 0xD8) return true;                                   // JPEG
+        if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return true;   // PNG
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return true;                       // GIF
+        if (b[0] == 'B' && b[1] == 'M') return true;                                      // BMP
+        return b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P';   // WebP
+    }
+
+    /// <summary>读文件头 12 字节判断是不是图片；读不了算不是。</summary>
+    internal static bool FileLooksLikeImage(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var head = new byte[12];
+            return fs.Read(head, 0, 12) == 12 && LooksLikeImage(head);
+        }
+        catch { return false; }
+    }
+
     private string? SaveCoverToCache(TagLib.IPicture picture, string audioFilePath)
     {
         try
@@ -1262,7 +1287,8 @@ public class LibraryService
             string ext = picture.MimeType.Contains("png") ? ".png" : ".jpg";
             string cachePath = Path.Combine(_coversCacheDir, $"cover_{hash}{ext}");
 
-            if (!File.Exists(cachePath))
+            // 以前可能存过打不开的数据（见上面的 GEOB），不是图片就覆盖掉
+            if (!File.Exists(cachePath) || !FileLooksLikeImage(cachePath))
             {
                 File.WriteAllBytes(cachePath, picture.Data.Data);
             }

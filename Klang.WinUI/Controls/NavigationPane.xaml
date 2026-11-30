@@ -84,7 +84,7 @@
                     <TextBlock
                         FontSize="13"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="{x:Bind Artist}"
+                        Text="{x:Bind Artist, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 

@@ -39,8 +39,18 @@ public class TrackItem : System.ComponentModel.INotifyPropertyChanged
     public int Index { get; set; }
     public string Id{ get; set; } = Guid.NewGuid().ToString();
     public string Title { get; set; } = "Unknown Title";
-    public string Artist { get; set; } = "Unknown Artist";
-    public string Album { get; set; } = "Unknown Album";
+    private string _artist = "Unknown Artist", _album = "Unknown Album";
+    /// <summary>歌手（联网补全后会变，列表要跟着刷新）。</summary>
+    public string Artist
+    {
+        get => _artist;
+        set { if (_artist == value) return; _artist = value; Raise(nameof(Artist)); }
+    }
+    public string Album
+    {
+        get => _album;
+        set { if (_album == value) return; _album = value; Raise(nameof(Album)); }
+    }
     public double Duration { get; set; } = 0.0;
     public string DurationStr => FormatDuration(Duration);
     public string FilePath { get; set; } = string.Empty;
