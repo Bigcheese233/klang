@@ -4,6 +4,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; 文件版本信息只能是纯数字（2.8.4）；测试版 AppVersion 是 2.8.4-beta.1，另外传 AppVersionNum
+#ifndef AppVersionNum
+  #define AppVersionNum AppVersion
+#endif
 #ifndef SourceDir
   #define SourceDir "..\publish\Klang.WinUI"
 #endif
@@ -17,7 +21,7 @@ AppPublisher=gwj0323
 AppPublisherURL=https://github.com/gwj0323/klang
 AppSupportURL=https://github.com/gwj0323/klang/issues
 AppUpdatesURL=https://github.com/gwj0323/klang/releases
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppVersionNum}
 DefaultDirName={autopf}\Klang
 DefaultGroupName=Klang
 DisableProgramGroupPage=yes
