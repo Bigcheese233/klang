@@ -107,6 +107,18 @@ public interface ICloudSource
 
     #endregion
 
+    #region 私人 FM（一首接一首的推荐）
+
+    bool HasPersonalFm => false;
+
+    /// <summary>取下一批私人 FM 歌曲（每次几首）。失败返回空列表。</summary>
+    Task<List<TrackItem>> GetPersonalFmAsync() => Task.FromResult(new List<TrackItem>());
+
+    /// <summary>私人 FM 里点“不喜欢”：告诉平台以后少推这类歌。</summary>
+    Task<bool> FmDislikeAsync(string cloudId) => Task.FromResult(false);
+
+    #endregion
+
     #region 音源与缓存
 
     IReadOnlyList<(string Key, string Label)> Qualities { get; }

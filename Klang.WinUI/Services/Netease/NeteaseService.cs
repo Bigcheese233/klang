@@ -16,6 +16,19 @@ using QRCoder;
 namespace Klang_WinUI.Services.Netease;
 
 /// <summary>网易云业务层（对应 Qt 版 netease_service）：登录、歌单、搜索、取音源与缓存、歌词。</summary>
+/// <summary>一条网易云评论。Avatar 是缩略图地址（不是网易云的地址时为空）；ReplyTo 是它回复的那条（“@昵称：内容”）。</summary>
+public sealed record NeteaseComment(string Nickname, string Avatar, string Content, long Likes, DateTime Time, string? ReplyTo)
+{
+    public string LikesText => Likes >= 10000 ? $"{Likes / 10000.0:0.#}w" : Likes.ToString();
+    public string TimeText => Time.Year == DateTime.Now.Year ? Time.ToString("M-d") : Time.ToString("yyyy-M-d");
+    public bool HasReply => !string.IsNullOrEmpty(ReplyTo);
+    public Microsoft.UI.Xaml.Visibility ReplyVisibility => HasReply ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    /// <summary>头像（界面线程上取）。</summary>
+    public Microsoft.UI.Xaml.Media.ImageSource? AvatarImage =>
+        Uri.TryCreate(Avatar, UriKind.Absolute, out var u) ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(u) { DecodePixelWidth = 64 } : null;
+    public string Initial => string.IsNullOrEmpty(Nickname) ? "?" : Nickname[..1];
+}
+
 public sealed class NeteaseService : ICloudSource
 {
     private static readonly Lazy<NeteaseService> _instance = new(() => new NeteaseService());
@@ -747,6 +760,80 @@ public sealed class NeteaseService : ICloudSource
     /// 这首歌的 MV：可选画质和指定画质的播放地址（只认网易云的域名）。没有 MV 时返回 null。
     /// 歌曲对象里没有 MV 编号时（比如从保存的队列恢复的）先查一次歌曲详情。
     /// </summary>
+    // ---- 私人 FM ----
+    public bool HasPersonalFm => true;
+
+    public async Task<List<TrackItem>> GetPersonalFmAsync()
+    {
+        if (!IsLoggedIn) return new();
+        try
+        {
+            var res = await _client.WeapiAsync("/weapi/v1/radio/get", new JsonObject()).ConfigureAwait(false);
+            if ((int?)res?["code"] != 200) { App.LogError("Netease FM", $"code {(int?)res?["code"]}"); return new(); }
+            return ParseSongs(res!["data"]?.AsArray());
+        }
+        catch (Exception ex) { App.LogError("Netease FM", ex.Message); return new(); }
+    }
+
+    public async Task<bool> FmDislikeAsync(string cloudId)
+    {
+        if (!IsLoggedIn || !long.TryParse(cloudId, System.Globalization.NumberStyles.None, null, out var id)) return false;
+        try
+        {
+            var res = await _client.WeapiAsync("/weapi/radio/trash/add", new JsonObject
+            {
+                ["alg"] = "RT", ["songId"] = id.ToString(), ["time"] = "25"
+            }).ConfigureAwait(false);
+            return (int?)res?["code"] == 200;
+        }
+        catch (Exception ex) { App.LogError("Netease FM dislike", ex.Message); return false; }
+    }
+
+    /// <summary>这首歌对应的网易云歌曲 id：网易云曲目直接用，本地歌曲用联网补全时匹配到的；没有返回 null。</summary>
+    public static string? SongIdFor(TrackItem? t)
+    {
+        if (t == null) return null;
+        string id = t.IsOnline ? (t.CloudSource == CloudSources.NeteaseKey ? t.CloudId : "") : t.MetaNeteaseId;
+        return long.TryParse(id, System.Globalization.NumberStyles.None, null, out var n) && n > 0 ? id : null;
+    }
+
+    /// <summary>热门评论（最多 limit 条）和评论总数。请求失败返回 null。</summary>
+    public async Task<(List<NeteaseComment> Hot, long Total)?> GetHotCommentsAsync(string songId, int limit = 30, CancellationToken ct = default)
+    {
+        if (!long.TryParse(songId, System.Globalization.NumberStyles.None, null, out var id) || id == 0) return null;
+        string rid = "R_SO_4_" + id;
+        JsonNode? res;
+        try
+        {
+            res = await _client.WeapiAsync("/weapi/v1/resource/hotcomments/" + rid, new JsonObject
+            {
+                ["rid"] = rid, ["limit"] = limit.ToString(), ["offset"] = "0", ["beforeTime"] = "0"
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            App.LogError("Netease comments", ex.Message);
+            return null;
+        }
+        if ((int?)res?["code"] != 200) return null;
+        var list = new List<NeteaseComment>();
+        foreach (var c in res!["hotComments"]?.AsArray() ?? new JsonArray())
+        {
+            if (c == null) continue;
+            var replied = c["beReplied"]?.AsArray()?.FirstOrDefault();
+            string avatar = (string?)c["user"]?["avatarUrl"] ?? "";
+            list.Add(new NeteaseComment(
+                (string?)c["user"]?["nickname"] ?? "",
+                NetGuard.IsNeteaseUrl(avatar) ? avatar.Split('?')[0] + "?param=64y64" : "",
+                (string?)c["content"] ?? "",
+                (long?)c["likedCount"] ?? 0,
+                DateTimeOffset.FromUnixTimeMilliseconds((long?)c["time"] ?? 0).LocalDateTime,
+                replied == null ? null : $"@{(string?)replied["user"]?["nickname"]}：{(string?)replied["content"]}"));
+        }
+        long total = (long?)res["total"] ?? list.Count;
+        return (list, total);
+    }
+
     public async Task<MvStream?> GetMvAsync(TrackItem track, int preferredHeight, CancellationToken ct = default)
     {
         await EnsureMvIdAsync(track, ct);

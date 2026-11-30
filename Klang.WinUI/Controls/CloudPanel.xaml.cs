@@ -23,6 +23,7 @@ public sealed class CloudEntry
     public string Glyph { get; init; } = "";
     public string PlaylistId { get; init; } = "";
     public bool IsDaily { get; init; }
+    public bool IsFm { get; init; }
     /// <summary>歌单封面（没有时为 null，显示图标）。</summary>
     public Microsoft.UI.Xaml.Media.ImageSource? Cover { get; init; }
 }
@@ -38,6 +39,9 @@ public sealed partial class CloudPanel : UserControl
     private bool _active;
     private int _requestSeq;
     private bool _inTracksMode;
+
+    /// <summary>点了“私人 FM”。</summary>
+    public event Action<ICloudSource>? FmRequested;
 
     /// <summary>用户点播：参数为点播时的整个列表（作为播放队列）和被点的曲目。</summary>
     public event Action<List<TrackItem>, TrackItem>? TrackInvoked;
@@ -371,6 +375,8 @@ public sealed partial class CloudPanel : UserControl
             _entries.Clear();
             if (src.HasDailyRecommend)
                 _entries.Add(new CloudEntry { Title = src.DailyRecommendTitle, Subtitle = "", Glyph = "", IsDaily = true });
+            if (src.HasPersonalFm)
+                _entries.Add(new CloudEntry { Title = L.T("私人 FM"), Subtitle = L.T("一首接一首的推荐"), Glyph = "", IsFm = true });
             foreach (var pl in playlists)
             {
                 _entries.Add(new CloudEntry
@@ -408,6 +414,7 @@ public sealed partial class CloudPanel : UserControl
     {
         if (e.ClickedItem is not CloudEntry entry) return;
         var src = Svc;
+        if (entry.IsFm) { FmRequested?.Invoke(src); return; }   // 私人 FM 直接开始播放，不打开列表
         // 每日推荐按天缓存（第二天就是另一份）
         string key = entry.IsDaily ? $"{src.Key}_daily_{DateTime.Now:yyyyMMdd}" : PlaylistKey(src, entry.PlaylistId);
         await ShowTracksAsync(entry.Title, () => entry.IsDaily

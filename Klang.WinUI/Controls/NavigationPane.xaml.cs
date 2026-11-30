@@ -81,6 +81,12 @@ public sealed partial class NavigationPane : UserControl
     /// <summary>播放队列：用户点播时锁定为当时列表的快照，上一首/下一首在其中循环。</summary>
     public List<TrackItem> Queue { get; private set; } = new();
 
+    /// <summary>云端面板里点了“私人 FM”。</summary>
+    public event EventHandler<Services.Cloud.ICloudSource>? FmRequested;
+
+    /// <summary>直接换掉播放队列（私人 FM 用）。</summary>
+    public void ReplaceQueue(List<TrackItem> list) => Queue = list;
+
     /// <summary>以给定曲目作为播放队列，从第一首开始播放（画廊点专辑时使用）。</summary>
     public void PlayQueue(List<TrackItem> list)
     {
@@ -163,6 +169,7 @@ public sealed partial class NavigationPane : UserControl
             Queue = list;
             TrackSelected?.Invoke(this, track);
         };
+        CloudView.FmRequested += src => FmRequested?.Invoke(this, src);
         CloudView.CoverReady += t => CloudCoverReady?.Invoke(this, t);
         CloudView.MvRequested += t => MvRequested?.Invoke(this, t);
         CloudView.SaveRequested += SaveCloudTrack;

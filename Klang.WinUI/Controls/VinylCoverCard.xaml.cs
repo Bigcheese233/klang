@@ -499,6 +499,37 @@ public sealed partial class VinylCoverCard : UserControl
     /// <summary>切歌时彩蛋小人挥一下（图片模式挥葱）。</summary>
     public void GreetEasterEgg() => EggSitter.Greet();
 
+    /// <summary>点了封面下方的“热评”按钮。</summary>
+    public event EventHandler? CommentsRequested;
+
+    private void CommentsButton_Click(object sender, RoutedEventArgs e) => CommentsRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>“热评”按钮：有歌时显示；评论打开时用强调色。</summary>
+    public void SetCommentsButton(bool visible, bool open)
+    {
+        _commentsOpen = open;
+        if (!_commentsThemeHooked)
+        {
+            // 颜色是代码里按主题取的：主题或强调色变了要重新上色
+            _commentsThemeHooked = true;
+            ActualThemeChanged += (s, e) => ApplyCommentsColor();
+            Services.ThemeService.AccentChanged += ApplyCommentsColor;
+        }
+        CommentsButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        ApplyCommentsColor();
+    }
+
+    private bool _commentsOpen, _commentsThemeHooked;
+
+    private void ApplyCommentsColor()
+    {
+        bool open = _commentsOpen;
+        var brush = open ? Services.ThemeService.AccentText(this) : Services.ThemeService.Brush(this, "TextFillColorSecondaryBrush");
+        CommentsIcon.Foreground = brush;
+        CommentsLabel.Foreground = brush;
+        ToolTipService.SetToolTip(CommentsButton, open ? L.T("回到歌词") : L.T("网易云热评"));
+    }
+
     /// <summary>点了封面右上角的 MV 按钮。</summary>
     public event EventHandler? MvRequested;
 

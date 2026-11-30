@@ -110,6 +110,28 @@
                         <TextBlock FontSize="12" Text="高潮连播" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
+                <!-- 私人 FM 播放中：不喜欢（跳过）、退出 -->
+                <Button x:Name="FmBadge"
+                    Height="32"
+                    Padding="10,0,10,0"
+                    CornerRadius="4"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    Visibility="Collapsed"
+                    AutomationProperties.Name="私人 FM"
+                    ToolTipService.ToolTip="私人 FM 播放中">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon FontSize="14" Glyph="&#xE95F;" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock FontSize="12" Text="私人 FM" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Click="FmDislike_Click" Text="不喜欢，跳过这首">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E0;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Click="FmExit_Click" Text="退出私人 FM" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
                 <!-- K 歌模式开着时一直显示：调人声多少、关掉 K 歌 -->
                 <Button x:Name="KaraokeBadge"
                     Height="32"
@@ -132,8 +154,7 @@
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </Grid>
                                 <Slider x:Name="KaraokeVocalSlider" Minimum="0" Maximum="100" StepFrequency="1"
-                                    ValueChanged="KaraokeVocalSlider_ValueChanged" AutomationProperties.Name="保留人声" />
-                                <Button HorizontalAlignment="Stretch" Click="KaraokeOff_Click" Content="关闭 K 歌模式" />
+                                    ValueChanged="KaraokeVocalSlider_ValueChanged" AutomationProperties.Name="保留人声" />                                <Button HorizontalAlignment="Stretch" Click="KaraokeOff_Click" Content="关闭 K 歌模式" />
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>
@@ -377,6 +398,11 @@
                     <controls:LyricsStageControl
                         x:Name="StageLyricsControl"
                         Grid.Row="1" />
+                    <!-- 网易云热门评论（打开时盖住歌词） -->
+                    <controls:CommentsPanel
+                        x:Name="CommentsLayer"
+                        Grid.Row="1"
+                        Visibility="Collapsed" />
                 </Grid>
             </Grid>
         </Grid>

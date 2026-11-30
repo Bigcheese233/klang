@@ -204,6 +204,7 @@ public sealed partial class MainWindow : Window
         GalleryLayer.CloseRequested += (s, e) => CloseGallery();
         GalleryLayer.AlbumPicked += (s, tracks) => LeftNavPane.PlayQueue(tracks);
         LeftNavPane.FavoriteToggled += (s, track) => ToggleFavorite(track);
+        LeftNavPane.FmRequested += OnFmRequested;
         LeftNavPane.CloudCoverReady += (s, track) => RefreshTrackCover(track);
         LeftNavPane.CoversAdjusted += (s, tracks) =>
         {
@@ -212,6 +213,7 @@ public sealed partial class MainWindow : Window
         MetadataService.Instance.TrackEnriched += track => DispatcherQueue.SafeEnqueue(() =>
         {
             RefreshTrackCover(track);
+            RefreshCommentsFor(track);   // 刚匹配到网易云 id，评论开着就能显示了
             // 歌手 / 专辑变了，且列表正按它们分组或排序时才重建，避免无谓闪动
             if (LeftNavPane.GroupMode is "artist" or "album" || LeftNavPane.SortMode is "artist" or "album")
                 LeftNavPane.RefreshView();
@@ -592,6 +594,8 @@ public sealed partial class MainWindow : Window
         UpdateMvButton(track);
         UpdateEasterEgg();
         UpdateEasterEggTrack(track);
+        RefreshCommentsFor(track);
+        FmOnTrackChanged(track);
         if (autoPlay && State.EasterEgg) StageCoverCard.GreetEasterEgg();   // 切歌时小人打个招呼（启动恢复时不打）
         LoadDynamicCover(track);
         UpdateTrayTip();
@@ -1260,6 +1264,8 @@ public sealed partial class MainWindow : Window
         foreach (var up in LeftNavPane.UpNext)
             if (up != _currentTrack && (!up.IsMissing || up.IsOnline)) return up;
 
+        if (FmActive) return FmPickNext();   // 私人 FM：按顺序放，不随机、不循环
+
         var tracks = LeftNavPane.Queue;
         if (tracks.Count == 0) return null;
 
@@ -1304,7 +1310,11 @@ public sealed partial class MainWindow : Window
             _preChosenNext = null;
         }
         else next = PickNextTrack(out reason, out byRoam);
-        if (next == null) return;
+        if (next == null)
+        {
+            if (FmActive) FmPlayNextAfterFetch();   // FM 放到头了：再要一批
+            return;
+        }
 
         _nextByRoam = byRoam;
         PlayTrack(next);

@@ -22,11 +22,13 @@ Klang 是在用户本机运行的桌面应用。开发者不运营与本应用�
 
 | 位置 | 内容 |
 | :--- | :--- |
-| `player_state.json`（及 `.bak` 备份） | 曲库索引（文件路径、标签信息、时长、格式）、监视的文件夹、歌单与智能歌单、收藏、播放次数与最近播放时间、漫游模式的学习数据、各曲目的分析结果（声学特征、音质检测结果、BPM 与调性）、歌词时间偏移、界面与音频设置、窗口位置，以及加密后的网易云音乐、QQ 音乐登录凭据 |
+| `library.json`（及 `.bak` 备份） | 曲库索引（文件路径、标签信息、时长、格式）、收藏、播放次数与最近播放时间、各曲目的分析结果（声学特征、音质检测结果、BPM 与调性）、对应的网易云歌曲编号 |
+| `player_state.json`（及 `.bak` 备份） | 监视的文件夹、歌单与智能歌单、漫游模式的学习数据、歌词时间偏移、界面与音频设置、窗口位置，以及加密后的网易云音乐、QQ 音乐登录凭据 |
 | `covers`、`CoversCache` | 从音频文件提取或从网络获取的封面图片 |
 | `netease_cache`、`qqmusic_cache` | 网易云音乐、QQ 音乐曲目的缓存音频文件与封面 |
 | `LyricsCache` | 从 LRCLIB 获取的歌词 |
 | `ai` | 可选的 AI 功能：下载的模型（`models`）；曲库的听感向量、歌词语义索引与高潮位置（`index`）；K 歌时分离出的伴奏与人声（`karaoke`，超过上限自动清理） |
+| `cloud_lists` | 打开过的网易云音乐、QQ 音乐歌单的歌曲列表（歌名、歌手、专辑、封面地址），用于下次立即显示；退出登录时删除 |
 
 说明：
 - AI 功能默认关闭。开启后，听感分析、歌词搜索、人声分离、歌词识别和找高潮都在本机的子进程中完成，音频、歌词和分析结果不会上传。
@@ -40,7 +42,8 @@ Klang 是在用户本机运行的桌面应用。开发者不运营与本应用�
 | :--- | :--- | :--- | :--- |
 | 自动补全封面、专辑、歌手 | 网易云音乐（music.163.com 及其图片服务器） | 以歌名和歌手组成的搜索关键字；匹配成功后按歌曲编号请求封面与元数据 | 设置 → 曲库与云端 → “自动补全封面与歌词”，可关闭 |
 | 自动补全歌词 | 网易云音乐；LRCLIB（lrclib.net） | 对 LRCLIB：歌名、歌手、专辑、时长。对网易云：同上一行 | 同上；歌词菜单中的“在线搜索歌词”为手动触发 |
-| 网易云账号、云端曲库与播放 | 网易云音乐 | 登录凭据（见第 4 节）、所请求的歌单与曲目、搜索关键字 | 仅在用户登录或使用云端页面时发生 |
+| 网易云账号、云端曲库与播放 | 网易云音乐 | 登录凭据（见第 4 节）、所请求的歌单与曲目、搜索关键字；私人 FM 的推荐请求；点红心或“不喜欢”时的歌曲编号 | 仅在用户登录或使用云端页面、私人 FM、红心时发生 |
+| 热门评论 | 网易云音乐 | 歌曲编号；本地歌曲还没有对应的网易云歌曲时，先用歌名和歌手搜索匹配 | 仅在用户于“歌词”菜单中打开“网易云热评”时发生 |
 | QQ 音乐账号、云端曲库与播放 | QQ 音乐（y.qq.com 及其接口、音频与图片服务器）；扫码登录时另会访问 QQ 登录（ptlogin2.qq.com、graph.qq.com）或微信开放平台（open.weixin.qq.com） | 登录凭据（见第 4 节）、所请求的歌单与曲目、搜索关键字 | 仅在用户于云端页面切换到 QQ 音乐并登录或使用时发生 |
 | 天气效果 | Open-Meteo（api.open-meteo.com、geocoding-api.open-meteo.com） | 搜索城市时：输入的城市名与界面语言。之后每 30 分钟：所选城市的经纬度（保留两位小数，约 1 千米精度） | 仅在设置 → 外观中开启“天气效果”并选择城市后发生，默认关闭；关闭后即停止请求 |
 | 检查更新 | GitHub（api.github.com） | 不含个人信息的发布列表请求 | 每次启动应用后自动检查一次（可在设置 → 关于中关闭“启动时自动检查更新”），以及用户点击“检查更新”时；不会自动下载或安装 |
@@ -101,11 +104,13 @@ Application data is kept in `%LocalAppData%\Klang`. It is used only by the appli
 
 | Location | Contents |
 | :--- | :--- |
-| `player_state.json` (and its `.bak` backup) | Library index (file paths, tag information, duration, format), watched folders, playlists and smart playlists, favourites, play counts and last-played times, roaming-mode learning data, per-track analysis results (acoustic features, audio quality verdict, BPM and key), lyric timing offsets, interface and audio settings, window positions, and the encrypted NetEase Cloud Music and QQ Music credentials |
+| `library.json` (and its `.bak` backup) | Library index (file paths, tag information, duration, format), favourites, play counts and last-played times, per-track analysis results (acoustic features, audio quality verdict, BPM and key), matching NetEase song IDs |
+| `player_state.json` (and its `.bak` backup) | Watched folders, playlists and smart playlists, roaming-mode learning data, lyric timing offsets, interface and audio settings, window positions, and the encrypted NetEase Cloud Music and QQ Music credentials |
 | `covers`, `CoversCache` | Cover images extracted from audio files or downloaded from the network |
 | `netease_cache`, `qqmusic_cache` | Cached audio files and covers of NetEase Cloud Music and QQ Music tracks |
 | `LyricsCache` | Lyrics retrieved from LRCLIB |
 | `ai` | Optional AI features: downloaded models (`models`); the library's listening vectors, lyric search index and highlight positions (`index`); instrumentals and vocals separated for karaoke (`karaoke`, cleaned up above a size limit) |
+| `cloud_lists` | Song lists (title, artist, album, cover address) of NetEase Cloud Music and QQ Music playlists that were opened, so they show at once next time; deleted when signing out |
 
 Notes:
 - AI features are off by default. When turned on, sound analysis, lyric search, vocal separation, lyric transcription and highlight detection all run in a local child process. Audio, lyrics and analysis results are not uploaded.
@@ -119,7 +124,8 @@ Notes:
 | :--- | :--- | :--- | :--- |
 | Auto-fill of covers, album and artist | NetEase Cloud Music (music.163.com and its image servers) | A search keyword made of title and artist; after a match, requests for the cover and metadata by song ID | Settings → Library & cloud → "Fill in covers and lyrics automatically"; can be turned off |
 | Auto-fill of lyrics | NetEase Cloud Music; LRCLIB (lrclib.net) | To LRCLIB: title, artist, album, duration. To NetEase: as in the row above | As above; "Search lyrics online" in the lyrics menu is triggered manually |
-| NetEase account, cloud library and playback | NetEase Cloud Music | Login credentials (see Section 4), requested playlists and tracks, search keywords | Only when the user signs in or uses the cloud page |
+| NetEase account, cloud library and playback | NetEase Cloud Music | Login credentials (see Section 4), requested playlists and tracks, search keywords; Personal FM recommendation requests; the song ID when the heart or "Not for me" is clicked | Only when the user signs in or uses the cloud page, Personal FM or the heart |
+| Hot comments | NetEase Cloud Music | The song ID; for a local song without a matching NetEase song, a search by title and artist first | Only when the user opens "NetEase hot comments" in the lyrics menu |
 | QQ Music account, cloud library and playback | QQ Music (y.qq.com and its API, audio and image servers); QR sign-in also contacts QQ login (ptlogin2.qq.com, graph.qq.com) or the WeChat Open Platform (open.weixin.qq.com) | Login credentials (see Section 4), requested playlists and tracks, search keywords | Only when the user switches the cloud page to QQ Music and signs in or uses it |
 | Weather effects | Open-Meteo (api.open-meteo.com, geocoding-api.open-meteo.com) | When searching for a city: the city name entered and the interface language. Then every 30 minutes: the latitude and longitude of the chosen city, rounded to two decimals (about 1 km) | Only after "Weather effects" is turned on in Settings → Appearance and a city is chosen; off by default; turning it off stops the requests |
 | Update check | GitHub (api.github.com) | A request for the release list, containing no personal information | Once each time the application starts (can be turned off with "Check for updates on startup" in Settings → About), and when the user clicks "Check for updates"; nothing is downloaded or installed automatically |
@@ -180,11 +186,13 @@ Programdata gemmes i `%LocalAppData%\Klang`. De bruges kun af programmet selv og
 
 | Placering | Indhold |
 | :--- | :--- |
-| `player_state.json` (og sikkerhedskopien `.bak`) | Bibliotekets indeks (filstier, tags, varighed, format), overvågede mapper, afspilningslister og smarte afspilningslister, favoritter, antal afspilninger og seneste afspilningstidspunkt, indlæringsdata til strejftilstand, analyseresultater pr. nummer (akustiske egenskaber, lydkvalitetsvurdering, BPM og toneart), tidsforskydning af sangtekster, indstillinger for grænseflade og lyd, vinduespositioner samt de krypterede loginoplysninger til NetEase Cloud Music og QQ Music |
+| `library.json` (og sikkerhedskopien `.bak`) | Bibliotekets indeks (filstier, tags, varighed, format), favoritter, antal afspilninger og seneste afspilningstidspunkt, analyseresultater pr. nummer (akustiske egenskaber, lydkvalitetsvurdering, BPM og toneart), tilsvarende NetEase-sang-id'er |
+| `player_state.json` (og sikkerhedskopien `.bak`) | Overvågede mapper, afspilningslister og smarte afspilningslister, indlæringsdata til strejftilstand, tidsforskydning af sangtekster, indstillinger for grænseflade og lyd, vinduespositioner samt de krypterede loginoplysninger til NetEase Cloud Music og QQ Music |
 | `covers`, `CoversCache` | Coverbilleder udtrukket fra lydfiler eller hentet fra internettet |
 | `netease_cache`, `qqmusic_cache` | Cachede lydfiler og coverbilleder fra NetEase Cloud Music og QQ Music |
 | `LyricsCache` | Sangtekster hentet fra LRCLIB |
 | `ai` | Valgfrie AI-funktioner: hentede modeller (`models`); bibliotekets lydvektorer, søgeindeks for sangtekster og placering af højdepunkter (`index`); instrumental og vokal adskilt til karaoke (`karaoke`, ryddes op over en størrelsesgrænse) |
+| `cloud_lists` | Sanglister (titel, kunstner, album, coveradresse) fra åbnede afspilningslister på NetEase Cloud Music og QQ Music, så de vises med det samme næste gang; slettes ved logud |
 
 Bemærkninger:
 - AI-funktionerne er slået fra som standard. Når de er slået til, foregår lydanalyse, tekstsøgning, vokaladskillelse, tekstgenkendelse og søgning efter højdepunkter i en lokal underproces. Lyd, sangtekster og analyseresultater uploades ikke.
@@ -198,7 +206,8 @@ Bemærkninger:
 | :--- | :--- | :--- | :--- |
 | Automatisk udfyldning af cover, album og kunstner | NetEase Cloud Music (music.163.com og dets billedservere) | Et søgeord bestående af titel og kunstner; ved match forespørges cover og metadata via sang-id | Indstillinger → Bibliotek og sky → "Udfyld cover og tekster automatisk"; kan slås fra |
 | Automatisk udfyldning af sangtekster | NetEase Cloud Music; LRCLIB (lrclib.net) | Til LRCLIB: titel, kunstner, album, varighed. Til NetEase: som i rækken ovenfor | Som ovenfor; "Søg sangtekst online" i tekstmenuen udløses manuelt |
-| NetEase-konto, cloud-bibliotek og afspilning | NetEase Cloud Music | Loginoplysninger (se afsnit 4), forespurgte afspilningslister og numre, søgeord | Kun når brugeren logger ind eller bruger cloud-siden |
+| NetEase-konto, cloud-bibliotek og afspilning | NetEase Cloud Music | Loginoplysninger (se afsnit 4), forespurgte afspilningslister og numre, søgeord; anbefalinger til Personlig FM; sang-id'et, når hjertet eller "Ikke noget for mig" klikkes | Kun når brugeren logger ind eller bruger cloud-siden, Personlig FM eller hjertet |
+| Populære kommentarer | NetEase Cloud Music | Sang-id'et; for en lokal sang uden tilsvarende NetEase-sang først en søgning på titel og kunstner | Kun når brugeren åbner "NetEase-populære kommentarer" i tekstmenuen |
 | QQ Music-konto, cloud-bibliotek og afspilning | QQ Music (y.qq.com og dets API-, lyd- og billedservere); ved login med QR-kode kontaktes også QQ-login (ptlogin2.qq.com, graph.qq.com) eller WeChat Open Platform (open.weixin.qq.com) | Loginoplysninger (se afsnit 4), forespurgte afspilningslister og numre, søgeord | Kun når brugeren skifter cloud-siden til QQ Music og logger ind eller bruger den |
 | Vejreffekter | Open-Meteo (api.open-meteo.com, geocoding-api.open-meteo.com) | Ved søgning efter by: det indtastede bynavn og grænsefladens sprog. Derefter hvert 30. minut: den valgte bys bredde- og længdegrad, afrundet til to decimaler (ca. 1 km) | Kun når "Vejreffekter" er slået til under Indstillinger → Udseende, og en by er valgt; slået fra som standard; når den slås fra, stopper forespørgslerne |
 | Søgning efter opdateringer | GitHub (api.github.com) | En forespørgsel om udgivelsesliste uden personoplysninger | Én gang hver gang programmet starter (kan slås fra med "Søg efter opdateringer ved start" under Indstillinger → Om), og når brugeren klikker "Søg efter opdateringer"; intet downloades eller installeres automatisk |

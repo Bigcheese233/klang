@@ -191,7 +191,28 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+
+                    <!-- 网易云热评：点一下在歌词区打开 / 关掉 -->
+                    <Button
+                        x:Name="CommentsButton"
+                        Grid.Column="2"
+                        Height="24"
+                        Margin="8,0,0,0"
+                        Padding="8,0,8,0"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="网易云热评"
+                        Click="CommentsButton_Click"
+                        CornerRadius="4"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        ToolTipService.ToolTip="网易云热评"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon x:Name="CommentsIcon" FontSize="12" Glyph="&#xE90A;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="CommentsLabel" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="热评" />
+                        </StackPanel>
+                    </Button>
 
                     <Border
                         x:Name="QualityBadgeBorder"

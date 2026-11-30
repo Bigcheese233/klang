@@ -174,6 +174,21 @@ public sealed class MetadataService
 
     #endregion
 
+    /// <summary>
+    /// 只找这首本地歌对应的网易云歌曲 id（看评论等要用），不改歌名、封面这些信息。
+    /// 已经有就直接返回；找不到返回 null；请求失败抛出异常。
+    /// </summary>
+    public async Task<string?> MatchNeteaseIdAsync(TrackItem t)
+    {
+        if (t.IsOnline) return null;
+        if (!string.IsNullOrEmpty(t.MetaNeteaseId)) return t.MetaNeteaseId;
+        var m = await FindMatchAsync(t);
+        if (m == null) return null;
+        t.MetaNeteaseId = m.CloudId;
+        SaveLibraryOnUi();
+        return m.CloudId;
+    }
+
     /// <summary>补全封面 / 专辑 / 歌手。成功补到任何一项返回 true。无论结果都标记为已尝试。</summary>
     public async Task<bool> EnrichAsync(TrackItem t)
     {
