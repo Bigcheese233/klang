@@ -71,10 +71,10 @@ public sealed class TrackListTemplateSelector : DataTemplateSelector
 public sealed partial class NavigationPane : UserControl
 {
     /// <summary>当前列表中显示的曲目（按显示顺序，不含分组标题）。</summary>
-    public ObservableCollection<TrackItem> DisplayTracks { get; } = new();
+    public BulkObservableCollection<TrackItem> DisplayTracks { get; } = new();
 
     /// <summary>实际驱动 ListView 的项（曲目 + 分组标题）。</summary>
-    private readonly ObservableCollection<object> _listItems = new();
+    private readonly BulkObservableCollection<object> _listItems = new();
     private readonly ObservableCollection<PlaylistEntry> _playlistEntries = new();
     private readonly ObservableCollection<AlbumEntry> _albumEntries = new();
 
@@ -384,9 +384,20 @@ public sealed partial class NavigationPane : UserControl
 
     #region 搜索 / 排序 / 分组
 
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _searchTimer;
+
+    /// <summary>搜索框打字：停手 150 毫秒再刷新列表，连续打字时不会每个字都重建一次。</summary>
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        RefreshView();
+        if (_searchTimer == null)
+        {
+            _searchTimer = DispatcherQueue.CreateTimer();
+            _searchTimer.IsRepeating = false;
+            _searchTimer.Interval = TimeSpan.FromMilliseconds(150);
+            _searchTimer.Tick += (s, e) => RefreshView(queryOnly: true);
+        }
+        _searchTimer.Stop();
+        _searchTimer.Start();
     }
 
     private void SortItem_Click(object sender, RoutedEventArgs e)
@@ -416,8 +427,34 @@ public sealed partial class NavigationPane : UserControl
 
     #region 视图刷新
 
+    private ScrollViewer? _listScroll;
+
+    /// <summary>歌曲列表里的 ScrollViewer（模板加载后才有）。</summary>
+    private ScrollViewer? ListScrollViewer()
+    {
+        if (_listScroll != null) return _listScroll;
+        static ScrollViewer? Find(DependencyObject d)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is ScrollViewer sv) return sv;
+                if (Find(c) is { } r) return r;
+            }
+            return null;
+        }
+        return _listScroll = Find(TracksListView);
+    }
+
+    // 搜索前的列表缓存（见 RefreshView 里的说明）
+    private List<TrackItem>? _presearch;
+    private string? _presearchKey;
+
     /// <summary>根据当前标签 / 歌单 / 搜索 / 排序 / 分组重建列表。</summary>
-    public void RefreshView()
+    /// <param name="queryOnly">只改了搜索词（搜索框打字）：复用上次筛选、排好序的结果</param>
+    public void RefreshView() => RefreshView(false);
+
+    private void RefreshView(bool queryOnly)
     {
         bool inPlaylistList = _currentTab == "playlists" && _openPlaylist == null;
         bool inNetease = _currentTab == "netease";
@@ -511,59 +548,73 @@ public sealed partial class NavigationPane : UserControl
             return;
         }
 
-        IEnumerable<TrackItem> source;
-        if (inPlaylistOpen)
-        {
-            var smart = _openIsSmart ? lib.FindSmart(_openPlaylist!) : null;
-            source = smart != null ? lib.GetSmartTracks(smart) : lib.GetPlaylistTracks(_openPlaylist!);
-        }
-        else if (inAlbumOpen)
-        {
-            source = lib.Tracks.Where(t => t.Album == _openAlbum);
-        }
-        else source = lib.Tracks;
-
-        if (_currentTab == "fav")
-        {
-            source = source.Where(t => t.IsFavorite);
-        }
-
-        if (FilterActive)
-        {
-            source = source.Where(t =>
-                (_qualityFilter == 0
-                    || (_qualityFilter == -1 && t.QualityTier == 0)
-                    || (_qualityFilter > 0 && t.QualityTier >= _qualityFilter))
-                && (!_fNoCover || MetadataService.NeedsCover(t))
-                && (!_fNoAlbum || t.Album == "未知专辑" || t.Artist == "未知歌手")
-                && (!_fNoLyrics || (!t.IsOnline && !File.Exists(Path.ChangeExtension(t.FilePath, ".lrc")) && !LrclibService.HasCache(t.Id) && !LyricsService.HasChosen(t.Id)))
-                && (!_fMissingFile || t.IsMissing)
-                && (!_fFake || t.IsSuspectFake));
-        }
-
-        var query = SearchBox.Text.Trim();
-        if (query.Length > 0)
-        {
-            source = source.Where(t =>
-                t.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                t.Artist.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                t.Album.Contains(query, StringComparison.CurrentCultureIgnoreCase));
-        }
-
-        // 歌单内默认保持歌单自己的顺序；其余按曲库顺序
-        bool playlistOrder = inPlaylistOpen;
+        var refreshClock = System.Diagnostics.Stopwatch.StartNew();
         string sortMode = EffectiveSort, groupMode = EffectiveGroup;
-        IEnumerable<TrackItem> sorted = sortMode switch
+
+        // 搜索之前的列表（分页 / 歌单 / 筛选 / 排序都处理好）。只改了搜索词时直接复用上次的结果，
+        // 不用每打一个字就把整个曲库重新筛一遍、排一遍序（上万首时排序本身就要几十毫秒）
+        List<TrackItem> presearch;
+        string cacheKey = $"{_currentTab}|{_openPlaylist}|{_openIsSmart}|{_openAlbum}|{sortMode}";
+        if (queryOnly && _presearch != null && _presearchKey == cacheKey)
         {
-            "title" => source.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase),
-            "artist" => source.OrderBy(t => t.Artist, StringComparer.CurrentCultureIgnoreCase),
-            "album" => source.OrderBy(t => t.Album, StringComparer.CurrentCultureIgnoreCase),
-            "duration" => source.OrderByDescending(t => t.Duration),
-            "added" => source.OrderByDescending(t => t.AddedTimestamp),
-            "played" => source.OrderByDescending(t => t.LastPlayedTimestamp),
-            "plays" => source.OrderByDescending(t => t.PlayCount),
-            _ => playlistOrder ? source : source.OrderBy(t => t.Index)
-        };
+            presearch = _presearch;
+        }
+        else
+        {
+            IEnumerable<TrackItem> source;
+            if (inPlaylistOpen)
+            {
+                var smart = _openIsSmart ? lib.FindSmart(_openPlaylist!) : null;
+                source = smart != null ? lib.GetSmartTracks(smart) : lib.GetPlaylistTracks(_openPlaylist!);
+            }
+            else if (inAlbumOpen)
+            {
+                source = lib.Tracks.Where(t => t.Album == _openAlbum);
+            }
+            else source = lib.Tracks;
+
+            if (_currentTab == "fav")
+            {
+                source = source.Where(t => t.IsFavorite);
+            }
+
+            if (FilterActive)
+            {
+                source = source.Where(t =>
+                    (_qualityFilter == 0
+                        || (_qualityFilter == -1 && t.QualityTier == 0)
+                        || (_qualityFilter > 0 && t.QualityTier >= _qualityFilter))
+                    && (!_fNoCover || MetadataService.NeedsCover(t))
+                    && (!_fNoAlbum || t.Album == "未知专辑" || t.Artist == "未知歌手")
+                    && (!_fNoLyrics || (!t.IsOnline && !File.Exists(Path.ChangeExtension(t.FilePath, ".lrc")) && !LrclibService.HasCache(t.Id) && !LyricsService.HasChosen(t.Id)))
+                    && (!_fMissingFile || t.IsMissing)
+                    && (!_fFake || t.IsSuspectFake));
+            }
+
+            // 歌单内默认保持歌单自己的顺序；其余按曲库顺序
+            bool playlistOrder = inPlaylistOpen;
+            IEnumerable<TrackItem> sortedAll = sortMode switch
+            {
+                "title" => source.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase),
+                "artist" => source.OrderBy(t => t.Artist, StringComparer.CurrentCultureIgnoreCase),
+                "album" => source.OrderBy(t => t.Album, StringComparer.CurrentCultureIgnoreCase),
+                "duration" => source.OrderByDescending(t => t.Duration),
+                "added" => source.OrderByDescending(t => t.AddedTimestamp),
+                "played" => source.OrderByDescending(t => t.LastPlayedTimestamp),
+                "plays" => source.OrderByDescending(t => t.PlayCount),
+                _ => playlistOrder ? source : source.OrderBy(t => t.Index)
+            };
+            presearch = sortedAll.ToList();
+            _presearch = presearch;
+            _presearchKey = cacheKey;
+        }
+
+        // 搜索：按字符比较、忽略大小写（比按区域文化比较快得多，中日文结果一样）
+        var query = SearchBox.Text.Trim();
+        IEnumerable<TrackItem> sorted = query.Length == 0 ? presearch : presearch.Where(t =>
+            t.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            t.Artist.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            t.Album.Contains(query, StringComparison.OrdinalIgnoreCase));
 
         // 只有“自己建的歌单 + 自定义顺序 + 没搜索 / 筛选”时允许调整顺序（歌单里不分组）
         bool canReorder = InCustomPlaylist && sortMode == "default" && query.Length == 0 && !FilterActive;
@@ -603,15 +654,19 @@ public sealed partial class NavigationPane : UserControl
             }
         }
 
-        DisplayTracks.Clear();
-        foreach (var t in tracksInOrder) DisplayTracks.Add(t);
+        // 一次性替换（只发一次 Reset 通知），不要 Clear 再逐个 Add
+        DisplayTracks.ReplaceAll(tracksInOrder);
         _rebuilding = true;
         try
         {
-            _listItems.Clear();
-            foreach (var it in items) _listItems.Add(it);
+            _listItems.ReplaceAll(items);
         }
         finally { _rebuilding = false; }
+        // 整体替换后列表会尽量停在原来那首歌附近；以前是先清空再加，总是回到顶部，保持原来的行为。
+        // 要等列表按新内容排好版再滚，不然排版时又被拉回原来那首
+        ListScrollViewer()?.ChangeView(null, 0, null, true);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => ListScrollViewer()?.ChangeView(null, 0, null, true));
 
         UpdateEmptyState();
 
@@ -619,6 +674,9 @@ public sealed partial class NavigationPane : UserControl
         {
             TracksListView.SelectedItem = _currentTrack;
         }
+        // 慢的时候在操作记录里留一行，方便查卡顿
+        if (refreshClock.ElapsedMilliseconds >= 30)
+            CrashReporter.Note($"列表刷新：{_listItems.Count} 项，{refreshClock.ElapsedMilliseconds} ms");
     }
 
     /// <summary>歌单标题下的一行提示：现在能不能调整顺序，不能的话为什么。</summary>
@@ -1536,6 +1594,7 @@ public sealed partial class NavigationPane : UserControl
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _orderSaveQueued = false;
+            _presearch = null;   // 顺序变了，搜索用的缓存作废
             if (_openPlaylist != name || !InCustomPlaylist) return;
             var ordered = _listItems.OfType<TrackItem>().ToList();
             LibraryService.Instance.SetPlaylistOrder(name, ordered);

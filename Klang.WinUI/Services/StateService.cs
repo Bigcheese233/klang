@@ -314,6 +314,7 @@ public class StateService
             }
 
             string json;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 json = JsonSerializer.Serialize(State, AppStateJsonContext.Default.AppState);
@@ -342,6 +343,8 @@ public class StateService
                         try { File.Copy(_path, Path.ChangeExtension(_path, ".bak"), true); } catch { }
                     }
                     File.Move(tmp, _path, true);
+                    if (clock.ElapsedMilliseconds >= 50)
+                        CrashReporter.Note($"保存状态：{json.Length / 1024} KB，{clock.ElapsedMilliseconds} ms");
                     return;
                 }
                 catch (Exception ex)

@@ -4,11 +4,21 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Klang_WinUI.Models;
 
 namespace Klang_WinUI.Services;
+
+// library.json 的格式：和 player_state.json 一样不缩进、允许 NaN（见 AppStateJsonContext 的说明）
+[JsonSourceGenerationOptions(WriteIndented = false, PropertyNameCaseInsensitive = true,
+    NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
+[JsonSerializable(typeof(List<SavedTrack>))]
+internal partial class LibraryJsonContext : JsonSerializerContext
+{
+}
 
 public class LibraryService
 {
@@ -36,16 +46,52 @@ public class LibraryService
             "CoversCache"
         );
         Directory.CreateDirectory(_coversCacheDir);
+        _libraryPath = Path.Combine(StateService.ResolveDataDirectory(), "library.json");
     }
+
+    // 曲库单独存在 library.json（以前在 player_state.json 里）：曲库上万首时有几十 MB，
+    // 和播放设置放在一起，每改一个设置都要把整个曲库重写一遍
+    private readonly string _libraryPath;
 
     private static AppState State => StateService.Instance.State;
 
     #region 持久化恢复 / 保存
 
-    /// <summary>从 player_state.json 恢复曲库。元数据未变化的曲目直接用保存的信息，跳过标签解析。</summary>
+    /// <summary>
+    /// 读保存的曲库：优先 library.json（坏了用 .bak）；没有，或者旧版本后来又往 player_state.json 里写了曲库（降级用过），
+    /// 就用 player_state.json 里的，并标记需要迁移。
+    /// </summary>
+    private (List<SavedTrack> Tracks, bool FromState) LoadSavedTracks()
+    {
+        var legacy = State.Tracks;
+        bool stateNewer = false;
+        try
+        {
+            var statePath = Path.Combine(StateService.ResolveDataDirectory(), "player_state.json");
+            stateNewer = legacy.Count > 0 && (!File.Exists(_libraryPath) || File.GetLastWriteTimeUtc(statePath) > File.GetLastWriteTimeUtc(_libraryPath));
+        }
+        catch { }
+        if (!stateNewer)
+        {
+            foreach (var candidate in new[] { _libraryPath, Path.ChangeExtension(_libraryPath, ".bak") })
+            {
+                try
+                {
+                    if (!File.Exists(candidate)) continue;
+                    using var fs = File.OpenRead(candidate);
+                    var list = JsonSerializer.Deserialize(fs, LibraryJsonContext.Default.ListSavedTrack);
+                    if (list != null) return (list, false);
+                }
+                catch (Exception ex) { App.LogError("Load library", $"{Path.GetFileName(candidate)}: {ex.Message}"); }
+            }
+        }
+        return (legacy.ToList(), legacy.Count > 0);
+    }
+
+    /// <summary>从 library.json（或旧版的 player_state.json）恢复曲库。元数据未变化的曲目直接用保存的信息，跳过标签解析。</summary>
     public async Task<List<TrackItem>> RestoreFromStateAsync()
     {
-        var saved = State.Tracks.ToList();
+        var (saved, fromState) = await Task.Run(LoadSavedTracks);
         var restored = await Task.Run(() =>
         {
             var list = new List<TrackItem>();
@@ -101,6 +147,23 @@ public class LibraryService
         Tracks.AddRange(restored.list);
         foreach (var m in restored.missing) _unavailable[m.TrackId] = m;
         Reindex();
+
+        // 迁移：曲库搬到 library.json，player_state.json 里清空（先留一份迁移前的备份）
+        if (fromState || State.Tracks.Count > 0)
+        {
+            try
+            {
+                var dir = StateService.ResolveDataDirectory();
+                var backup = Path.Combine(dir, "player_state.before-library-split.json");
+                var statePath = Path.Combine(dir, "player_state.json");
+                if (fromState && !File.Exists(backup) && File.Exists(statePath)) File.Copy(statePath, backup);
+            }
+            catch (Exception ex) { App.LogError("Library migration backup", ex.Message); }
+            if (fromState) SaveLibraryNow();
+            State.Tracks = new();
+            StateService.Instance.RequestSave();
+            if (fromState) CrashReporter.Note($"曲库迁移到 library.json：{saved.Count} 首");
+        }
         return Tracks;
     }
 
@@ -171,16 +234,84 @@ public class LibraryService
         _saveTimer.Start();
     }
 
-    /// <summary>立即把曲库写入状态（退出前调用，确保合并中的保存不丢）。</summary>
+    /// <summary>立即把曲库写盘并等它写完（退出前调用，确保合并中的保存不丢）。</summary>
     public void FlushPendingSave()
     {
         if (_saveQueued) SaveLibraryNow();
+        Task? writer;
+        lock (_writeLock) writer = _writer;
+        try { writer?.Wait(TimeSpan.FromSeconds(15)); } catch { }
+    }
+
+    // ---- 后台写 library.json：同一时间只有一个写盘任务，写的过程中又有新的保存请求，就只写最新的那份 ----
+    private readonly object _writeLock = new();
+    private List<SavedTrack>? _pendingWrite;
+    private Task? _writer;
+
+    private void QueueLibraryWrite(List<SavedTrack> list)
+    {
+        lock (_writeLock)
+        {
+            _pendingWrite = list;
+            _writer ??= Task.Run(WriteLoop);
+        }
+    }
+
+    private void WriteLoop()
+    {
+        int failures = 0;
+        while (true)
+        {
+            List<SavedTrack>? list;
+            lock (_writeLock)
+            {
+                list = _pendingWrite;
+                _pendingWrite = null;
+                if (list == null) { _writer = null; return; }
+            }
+            if (WriteLibraryFile(list)) { failures = 0; continue; }
+            // 写不进去（文件被占用、磁盘满）：过一会儿再试几次，期间有更新的版本就写更新的
+            if (++failures > 3) continue;
+            Thread.Sleep(2000);
+            lock (_writeLock) _pendingWrite ??= list;
+        }
+    }
+
+    /// <summary>原子写入：先写 .tmp，旧文件留作 .bak，再替换。</summary>
+    private bool WriteLibraryFile(List<SavedTrack> list)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        byte[] bytes;
+        try { bytes = JsonSerializer.SerializeToUtf8Bytes(list, LibraryJsonContext.Default.ListSavedTrack); }
+        catch (Exception ex) { App.LogError("Save library", ex.Message); return true; }   // 数据本身有问题，重试也没用
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                var tmp = Path.ChangeExtension(_libraryPath, ".tmp");
+                File.WriteAllBytes(tmp, bytes);
+                if (File.Exists(_libraryPath))
+                {
+                    try { File.Copy(_libraryPath, Path.ChangeExtension(_libraryPath, ".bak"), true); } catch { }
+                }
+                File.Move(tmp, _libraryPath, true);
+                if (clock.ElapsedMilliseconds >= 50) CrashReporter.Note($"保存曲库：{list.Count} 首，{bytes.Length / 1024} KB，{clock.ElapsedMilliseconds} ms");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (attempt == 2) { App.LogError("Write library (will retry)", ex.Message); return false; }
+                Thread.Sleep(200);
+            }
+        }
+        return false;
     }
 
     private void SaveLibraryNow()
     {
         _saveQueued = false;
         _saveTimer?.Stop();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var list = new List<SavedTrack>(Tracks.Count + _unavailable.Count);
         foreach (var t in Tracks)
         {
@@ -232,8 +363,10 @@ public class LibraryService
             if (!present.Contains(kv.Key)) list.Add(kv.Value);
         }
 
-        State.Tracks = list;
+        QueueLibraryWrite(list);
+        // 歌单、监视文件夹这些还在 player_state.json 里，曲库操作常常一起改它们（现在它很小，写一次很快）
         StateService.Instance.RequestSave();
+        if (clock.ElapsedMilliseconds >= 30) CrashReporter.Note($"整理曲库待保存：{list.Count} 首，{clock.ElapsedMilliseconds} ms");
     }
 
     private void Reindex()
