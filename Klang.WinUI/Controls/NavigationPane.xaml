@@ -320,6 +320,9 @@
                                 <RadioMenuFlyoutItem Click="SortItem_Click" GroupName="LibSort" Tag="added" Text="最近添加" />
                                 <RadioMenuFlyoutItem Click="SortItem_Click" GroupName="LibSort" Tag="played" Text="最近播放" />
                                 <RadioMenuFlyoutItem Click="SortItem_Click" GroupName="LibSort" Tag="plays" Text="播放最多" />
+                                <!-- 打开自建歌单、按别的方式排序时：把现在的排列保存成歌单自己的顺序 -->
+                                <MenuFlyoutSeparator x:Name="SaveOrderSep" Visibility="Collapsed" />
+                                <MenuFlyoutItem x:Name="SaveOrderItem" Click="SaveOrderItem_Click" Text="把当前顺序设为自定义顺序" Visibility="Collapsed" />
                             </MenuFlyoutSubItem>
                             <MenuFlyoutSubItem x:Name="FilterSubItem" Text="筛选">
                                 <RadioMenuFlyoutItem Click="QualityFilter_Click" GroupName="LibQuality" Tag="0" Text="全部音质" IsChecked="True" />
@@ -335,7 +338,7 @@
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem Click="ClearFilters_Click" Text="清除筛选" />
                             </MenuFlyoutSubItem>
-                            <MenuFlyoutSubItem Text="分组">
+                            <MenuFlyoutSubItem x:Name="GroupSubItem" Text="分组">
                                 <RadioMenuFlyoutItem Click="GroupItem_Click" GroupName="LibGroup" Tag="none" Text="不分组" />
                                 <RadioMenuFlyoutItem Click="GroupItem_Click" GroupName="LibGroup" Tag="artist" Text="按歌手" />
                                 <RadioMenuFlyoutItem Click="GroupItem_Click" GroupName="LibGroup" Tag="album" Text="按专辑" />
@@ -378,13 +381,20 @@
                         ToolTipService.ToolTip="返回歌单列表">
                         <FontIcon FontSize="12" Glyph="&#xE72B;" />
                     </Button>
-                    <TextBlock
-                        x:Name="PlaylistHeaderText"
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        FontSize="14"
-                        FontWeight="SemiBold"
-                        TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="PlaylistHeaderText"
+                            FontSize="14"
+                            FontWeight="SemiBold"
+                            TextTrimming="CharacterEllipsis" />
+                        <!-- 自建歌单：能不能调整顺序的提示 -->
+                        <TextBlock
+                            x:Name="PlaylistHintText"
+                            FontSize="11"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            TextTrimming="CharacterEllipsis"
+                            Visibility="Collapsed" />
+                    </StackPanel>
                 </Grid>
 
                 <Grid Grid.Row="1">
@@ -396,6 +406,7 @@
                         ItemClick="TracksListView_ItemClick"
                         ItemTemplateSelector="{StaticResource TrackListSelector}"
                         KeyDown="TracksListView_KeyDown"
+                        PreviewKeyDown="TracksListView_PreviewKeyDown"
                         SelectionChanged="TracksListView_SelectionChanged"
                         SelectionMode="Single" />
 

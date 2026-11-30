@@ -150,6 +150,7 @@ public class AppState
 
     public string NavSortMode { get; set; } = "default";
     public string NavGroupMode { get; set; } = "none";     // none | artist | album | folder
+    public string PlaylistSortMode { get; set; } = "default";   // 打开自建歌单时的排序（和曲库分开）：default = 自定义顺序，可以拖动
 
     public int WindowWidth { get; set; } = 1280;
     public int WindowHeight { get; set; } = 820;

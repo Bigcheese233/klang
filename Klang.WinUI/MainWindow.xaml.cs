@@ -83,7 +83,7 @@ public sealed partial class MainWindow : Window
         ImmersiveLayer.NextRequested += (s, e) => PlayNext();
         _playMode = st.PlayMode is "loop_single" or "random" or "roam" ? st.PlayMode : "loop_list";
         if (st.SidebarCollapsed) SetSidebarOpen(false); 
-        LeftNavPane.ApplyViewState(st.NavSortMode, st.NavGroupMode);
+        LeftNavPane.ApplyViewState(st.NavSortMode, st.NavGroupMode, st.PlaylistSortMode);
 
         // 1. 初始化音频引擎调度器
         AudioEngineService.Instance.InitializeDispatcher(this.DispatcherQueue);
@@ -227,6 +227,7 @@ public sealed partial class MainWindow : Window
         {
             State.NavSortMode = LeftNavPane.SortMode;
             State.NavGroupMode = LeftNavPane.GroupMode;
+            State.PlaylistSortMode = LeftNavPane.PlaylistSortMode;
             StateService.Instance.RequestSave();
         };
 
@@ -376,6 +377,8 @@ public sealed partial class MainWindow : Window
             StageCoverCard.SetEasterEggVisible(State.EasterEgg);
             StageCoverCard.SetEasterEggBirthday(IsMikuDay());
             UpdateEasterEgg();
+            // 网易云“我喜欢的音乐”列表取到后，同步当前云端歌曲的爱心
+            Services.Netease.NeteaseService.Instance.LikedChanged += () => DispatcherQueue.SafeEnqueue(() => SyncCloudFavorite(_currentTrack));
             foreach (var src in Services.Cloud.CloudSources.All)
             {
                 // 登录状态确认后（启动时恢复的云端歌曲常常早于这一步），补取当前歌曲的动态封面
@@ -602,6 +605,8 @@ public sealed partial class MainWindow : Window
             StageLyricsControl.LoadLyrics(track.IsCueTrack || track.IsOnline ? null : track.FilePath);
         SyncImmersive();
         BottomTransportBar.UpdateTrackState(track.Title, track.Artist, track.CoverPath);
+        if (track.IsOnline && Services.Cloud.CloudSources.For(track) is { SupportsLike: true } likeSrc && likeSrc.IsLiked(track.CloudId) is bool liked)
+            track.IsFavorite = liked;   // 云端歌曲的爱心以平台的“我喜欢”为准
         BottomTransportBar.SetFavorite(track.IsFavorite);
         BottomTransportBar.UpdateProgress(0, track.Duration);
         _ = LoadWaveformAsync(track);
@@ -1468,6 +1473,12 @@ public sealed partial class MainWindow : Window
     {
         if (track.IsOnline)
         {
+            var src = Services.Cloud.CloudSources.For(track);
+            if (src is { SupportsLike: true, IsLoggedIn: true })
+            {
+                _ = ToggleCloudLikeAsync(src, track);
+                return;
+            }
             BottomTransportBar.UpdateLyricSnippet(L.T("云端曲目暂不支持“喜欢”"));
             BottomTransportBar.SetFavorite(false);
             return;
@@ -1482,6 +1493,42 @@ public sealed partial class MainWindow : Window
         if (track == _currentTrack) _taskbarPlayerWindow?.UpdateFavorite();
         // “喜欢”页里取消喜欢后该曲目应立即从列表消失
         if (LeftNavPane.CurrentTab == "fav") LeftNavPane.RefreshView();
+    }
+
+    /// <summary>
+    /// 云端歌曲点爱心：直接加到（或移出）平台的“我喜欢”歌单（网易云的“我喜欢的音乐”）。
+    /// 先把爱心点亮，请求失败再改回来并提示。
+    /// </summary>
+    private async Task ToggleCloudLikeAsync(Services.Cloud.ICloudSource src, TrackItem track)
+    {
+        bool want = !track.IsFavorite;
+        SetTrackFavoriteUi(track, want);
+        bool ok = await src.SetLikedAsync(track.CloudId, want);
+        if (!ok)
+        {
+            SetTrackFavoriteUi(track, !want);
+            BottomTransportBar.UpdateLyricSnippet(L.T("同步到“我喜欢的音乐”失败，请检查网络或重新登录"));
+            return;
+        }
+        if (track == _currentTrack)
+            BottomTransportBar.UpdateLyricSnippet(want ? L.F("已添加到{0}“我喜欢的音乐”", src.DisplayName) : L.F("已从{0}“我喜欢的音乐”移除", src.DisplayName));
+    }
+
+    private void SetTrackFavoriteUi(TrackItem track, bool fav)
+    {
+        track.IsFavorite = fav;
+        if (track != _currentTrack) return;
+        BottomTransportBar.SetFavorite(fav);
+        _taskbarPlayerWindow?.UpdateFavorite();
+    }
+
+    /// <summary>云端歌曲的爱心状态以平台的“我喜欢”为准（换歌、列表取到之后同步一次）。</summary>
+    private void SyncCloudFavorite(TrackItem? track)
+    {
+        if (track is not { IsOnline: true }) return;
+        if (Services.Cloud.CloudSources.For(track) is not { SupportsLike: true } src || src.IsLiked(track.CloudId) is not bool liked) return;
+        if (track.IsFavorite == liked) return;
+        SetTrackFavoriteUi(track, liked);
     }
 
     private void SeekBy(double deltaSeconds)

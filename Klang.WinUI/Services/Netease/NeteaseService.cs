@@ -154,6 +154,7 @@ public sealed class NeteaseService : ICloudSource
         State.NeteaseNickname = (string?)profile["nickname"] ?? L.T("网易云用户");
         State.NeteaseAvatarUrl = (string?)profile["avatarUrl"] ?? "";
         IsLoggedIn = State.NeteaseUserId != 0;
+        if (IsLoggedIn) _ = RefreshLikedAsync();
     }
 
     /// <summary>申请二维码；返回 unikey 与 PNG 字节。</summary>
@@ -236,8 +237,67 @@ public sealed class NeteaseService : ICloudSource
     {
         _client.ResetCookies();
         IsLoggedIn = false;
+        lock (_likedLock) _liked = null;
         SaveSession();
         LoginChanged?.Invoke();
+    }
+
+    #endregion
+
+    #region 喜欢（我喜欢的音乐）
+
+    private HashSet<string>? _liked;   // “我喜欢的音乐”里的歌曲 id；null = 还没取到
+    private readonly object _likedLock = new();
+
+    public bool SupportsLike => true;
+
+    public bool? IsLiked(string cloudId)
+    {
+        lock (_likedLock) return _liked == null ? null : _liked.Contains(cloudId);
+    }
+
+    /// <summary>取“我喜欢的音乐”的歌曲 id 列表（登录后调用一次）。</summary>
+    private async Task RefreshLikedAsync()
+    {
+        try
+        {
+            var res = await _client.WeapiAsync("/weapi/song/like/get", new JsonObject { ["uid"] = State.NeteaseUserId.ToString() }).ConfigureAwait(false);
+            if ((int?)res?["code"] != 200) return;
+            var set = new HashSet<string>();
+            foreach (var id in res!["ids"]?.AsArray() ?? new JsonArray())
+                if ((long?)id is long v and not 0) set.Add(v.ToString());
+            lock (_likedLock) _liked = set;
+            LikedChanged?.Invoke();
+        }
+        catch (Exception ex) { App.LogError("Netease liked", ex.Message); }
+    }
+
+    /// <summary>“我喜欢”的列表取到或改变了（可能在后台线程触发）。</summary>
+    public event Action? LikedChanged;
+
+    /// <summary>加入 / 移出“我喜欢的音乐”（网易云网页版点红心用的接口）。</summary>
+    public async Task<bool> SetLikedAsync(string cloudId, bool liked)
+    {
+        if (!IsLoggedIn || !long.TryParse(cloudId, System.Globalization.NumberStyles.None, null, out var id)) return false;
+        try
+        {
+            var res = await _client.WeapiAsync("/weapi/radio/like", new JsonObject
+            {
+                ["alg"] = "itembased", ["trackId"] = id.ToString(), ["like"] = liked ? "true" : "false", ["time"] = "3"
+            }).ConfigureAwait(false);
+            if ((int?)res?["code"] != 200) return false;
+            lock (_likedLock)
+            {
+                _liked ??= new HashSet<string>();
+                if (liked) _liked.Add(cloudId); else _liked.Remove(cloudId);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            App.LogError("Netease like", ex.Message);
+            return false;
+        }
     }
 
     #endregion
@@ -258,12 +318,17 @@ public sealed class NeteaseService : ICloudSource
             if (pl == null) continue;
             long id = (long?)pl["id"] ?? 0;
             if (id == 0) continue;
+            // 歌单封面：网易云图片地址后面加 ?param=宽y高 就能直接拿缩略图
+            string cover = (string?)pl["coverImgUrl"] ?? "";
+            if (cover.Length > 0 && NetGuard.IsNeteaseUrl(cover)) cover = cover.Split('?')[0] + "?param=120y120";
+            else cover = "";
             list.Add(new CloudPlaylist
             {
                 Id = id.ToString(),
                 Name = (string?)pl["name"] ?? L.T("未命名歌单"),
                 TrackCount = (int?)pl["trackCount"] ?? 0,
-                IsLiked = (int?)pl["specialType"] == 5
+                IsLiked = (int?)pl["specialType"] == 5,
+                CoverUrl = cover,
             });
         }
         return list;

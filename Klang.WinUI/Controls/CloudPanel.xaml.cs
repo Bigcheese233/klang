@@ -23,6 +23,8 @@ public sealed class CloudEntry
     public string Glyph { get; init; } = "";
     public string PlaylistId { get; init; } = "";
     public bool IsDaily { get; init; }
+    /// <summary>歌单封面（没有时为 null，显示图标）。</summary>
+    public Microsoft.UI.Xaml.Media.ImageSource? Cover { get; init; }
 }
 
 /// <summary>云端面板：扫码 / Cookie 登录、每日推荐、我的歌单、搜索结果。显示的是 <see cref="CloudSources.Current"/>。</summary>
@@ -372,7 +374,8 @@ public sealed partial class CloudPanel : UserControl
                     Title = pl.IsLiked ? L.T("我喜欢的音乐") : pl.Name,
                     Subtitle = pl.CountText,
                     Glyph = pl.IsLiked ? "" : "",
-                    PlaylistId = pl.Id
+                    PlaylistId = pl.Id,
+                    Cover = CoverImage(src, pl.CoverUrl),
                 });
             }
             HideBusy();
@@ -385,6 +388,13 @@ public sealed partial class CloudPanel : UserControl
         {
             _homeLoading = false;
         }
+    }
+
+    /// <summary>歌单封面小图：只显示平台自己的图片地址，按显示大小解码。</summary>
+    private static Microsoft.UI.Xaml.Media.ImageSource? CoverImage(ICloudSource src, string url)
+    {
+        if (string.IsNullOrEmpty(url) || !src.IsTrustedUrl(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        return new BitmapImage { UriSource = uri, DecodePixelWidth = 80, DecodePixelType = DecodePixelType.Logical };
     }
 
     private async void HomeList_ItemClick(object sender, ItemClickEventArgs e)

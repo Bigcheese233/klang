@@ -595,11 +595,13 @@ public sealed partial class TaskbarPlayerWindow : Window
 
     public void UpdateFavorite()
     {
-        FavoriteButton.IsEnabled = _track != null && !_track.IsOnline;
+        // 云端歌曲：平台支持“我喜欢”（网易云）且已登录时也能点
+        bool cloudLike = _track is { IsOnline: true } && Services.Cloud.CloudSources.For(_track) is { SupportsLike: true, IsLoggedIn: true };
+        FavoriteButton.IsEnabled = _track != null && (!_track.IsOnline || cloudLike);
         FavoriteButton.Foreground = _track?.IsFavorite == true
             ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 224, 33, 79)) : ResourceBrush("TaskbarIconBrush");
         FavoriteIcon.Fill = _track?.IsFavorite == true ? FavoriteButton.Foreground : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ToolTipService.SetToolTip(FavoriteButton, L.T(_track?.IsOnline == true
+        ToolTipService.SetToolTip(FavoriteButton, L.T(_track?.IsOnline == true && !cloudLike
             ? "云端曲目暂不支持“喜欢”" : _track?.IsFavorite == true ? "取消喜欢" : "喜欢"));
     }
 

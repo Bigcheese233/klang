@@ -871,12 +871,42 @@ public class LibraryService
         return t;
     }
 
-    /// <summary>把歌单顺序整体改成给定的曲目顺序（拖拽排序后保存）。</summary>
+    /// <summary>
+    /// 把歌单顺序整体改成给定的曲目顺序（拖拽排序、“设为自定义顺序”后保存）。
+    /// 歌单里曲库暂时找不到的歌（移动硬盘没插、文件夹没挂上）不在列表里，保留在末尾，不会因此丢掉。
+    /// </summary>
     public void SetPlaylistOrder(string name, IEnumerable<TrackItem> ordered)
     {
-        if (!State.CustomPlaylists.ContainsKey(name)) return;
-        State.CustomPlaylists[name] = ordered.Select(t => t.Id).ToList();
+        if (!State.CustomPlaylists.TryGetValue(name, out var old)) return;
+        var ids = new List<string>();
+        var seen = new HashSet<string>();
+        foreach (var t in ordered) if (seen.Add(t.Id)) ids.Add(t.Id);
+        foreach (var id in old) if (seen.Add(id)) ids.Add(id);
+        State.CustomPlaylists[name] = ids;
         StateService.Instance.RequestSave();
+    }
+
+    /// <summary>把几首歌移到歌单最前或最后，它们之间保持原来的先后。</summary>
+    public void MoveToPlaylistEdge(string name, IEnumerable<TrackItem> tracks, bool toTop)
+    {
+        if (!State.CustomPlaylists.TryGetValue(name, out var ids)) return;
+        var move = new HashSet<string>(tracks.Select(t => t.Id));
+        var moved = ids.Where(move.Contains).ToList();
+        if (moved.Count == 0) return;
+        var rest = ids.Where(id => !move.Contains(id));
+        State.CustomPlaylists[name] = toTop ? moved.Concat(rest).ToList() : rest.Concat(moved).ToList();
+        StateService.Instance.RequestSave();
+    }
+
+    /// <summary>把一首歌在歌单里往前（delta &lt; 0）或往后挪一位（只和曲库里找得到的歌交换）。到头了返回 false。</summary>
+    public bool ShiftInPlaylist(string name, TrackItem track, int delta)
+    {
+        var list = GetPlaylistTracks(name);
+        int i = list.IndexOf(track), j = i + Math.Sign(delta);
+        if (i < 0 || j < 0 || j >= list.Count) return false;
+        (list[i], list[j]) = (list[j], list[i]);
+        SetPlaylistOrder(name, list);
+        return true;
     }
 
     #endregion

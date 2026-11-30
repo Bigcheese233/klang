@@ -214,7 +214,7 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:CloudEntry">
                             <Grid
-                                Height="44"
+                                Height="52"
                                 Padding="8,0,8,0"
                                 ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
@@ -222,10 +222,20 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <FontIcon
-                                    FontSize="16"
-                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                    Glyph="{x:Bind Glyph}" />
+                                <!-- 歌单封面；没有封面（每日推荐、图片还没加载）时露出下面的图标 -->
+                                <Border
+                                    Width="40"
+                                    Height="40"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    CornerRadius="6">
+                                    <Grid>
+                                        <FontIcon
+                                            FontSize="16"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                            Glyph="{x:Bind Glyph}" />
+                                        <Image Source="{x:Bind Cover}" Stretch="UniformToFill" />
+                                    </Grid>
+                                </Border>
                                 <TextBlock
                                     Grid.Column="1"
                                     VerticalAlignment="Center"

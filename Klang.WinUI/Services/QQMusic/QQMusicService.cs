@@ -196,7 +196,10 @@ public sealed class QQMusicService : ICloudSource
                 Id = tid.ToString(),
                 Name = (string?)p["dirName"] ?? L.T("未命名歌单"),
                 TrackCount = (int?)p["songNum"] ?? 0,
-                IsLiked = (int?)p["dirId"] == 201
+                IsLiked = (int?)p["dirId"] == 201,
+                // 封面字段名各版本接口不一样，挨个试；界面只显示 QQ 音乐自己的图片地址
+                CoverUrl = new[] { "picUrl", "bigpicUrl", "picurl", "logo" }
+                    .Select(k => (string?)p[k]).FirstOrDefault(u => !string.IsNullOrEmpty(u)) ?? "",
             });
         }
         return list;
