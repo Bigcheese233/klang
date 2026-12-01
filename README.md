@@ -35,10 +35,43 @@ Klang 取自丹麦语 klang，意为声音、音色、余音。
 | `Klang-Setup-<版本>-x64.exe` | 安装版。默认安装到当前用户目录，无需管理员权限，可选择创建桌面快捷方式，支持卸载与覆盖升级；安装或卸载时如果 Klang 正在运行，会提示关闭 |
 | `Klang-WinUI-win-x64.zip` | 绿色版。解压后运行 `Klang.WinUI.exe` |
 
-- 系统要求：Windows 10 1809（17763）及以上，x64。
-- 需要先安装 [.NET 10 运行时](https://dotnet.microsoft.com/download/dotnet/10.0)（.NET Runtime 或 .NET Desktop Runtime 均可）；Windows App SDK 已随程序附带，无需另装。
+- 运行前需要安装 [.NET 10 运行时](https://dotnet.microsoft.com/download/dotnet/10.0)（.NET Runtime 或 .NET Desktop Runtime 均可）；Windows App SDK 已随程序附带，无需另装。完整要求见下方[系统要求](#系统要求)。
 - 安装包与程序目前未做代码签名，首次运行时 Windows SmartScreen 可能给出提示，选择“更多信息 → 仍要运行”即可。
 - 用户数据保存在 `%LocalAppData%\Klang`，卸载不会删除。
+
+## 系统要求
+
+### 基本运行环境
+
+| 项目 | 最低配置 | 推荐配置 |
+| :--- | :--- | :--- |
+| 操作系统 | Windows 10 版本 1809（内部版本 17763）及以上，64 位 | Windows 11 23H2 及以上 |
+| 处理器架构 | x64 | x64 |
+| 处理器 | 双核 2.0 GHz | 四核 3.0 GHz 及以上 |
+| 内存 | 4 GB | 8 GB |
+| 图形 | 兼容 DirectX 11，WDDM 2.0 驱动 | 兼容 DirectX 12，WDDM 2.7 及以上驱动 |
+| 显示 | 1280 × 720 | 1920 × 1080 及以上 |
+| 存储 | 300 MB 可用空间 | SSD，2.5 GB 及以上可用空间¹ |
+| 运行时 | .NET 10 运行时（x64）² | — |
+| 音频 | 支持 WASAPI 的音频输出设备 | — |
+| 网络 | 本地播放无需网络 | 宽带连接（云端曲库与在线补全） |
+
+### AI 功能（可选组件，默认关闭）
+
+| 项目 | 最低配置 | 推荐配置 |
+| :--- | :--- | :--- |
+| 内存 | 8 GB | 16 GB |
+| 推理设备 | CPU（x64） | 兼容 DirectX 12 的 GPU，显存 4 GB 及以上³ |
+| 存储 | 630 MB（仅 CPU 推理组件） | 900 MB（含 GPU 推理组件），另需人声分离缓存空间⁴ |
+| NPU | 不需要 | 可选：支持 Windows ML 执行提供程序的 NPU⁵ |
+
+1. 推荐的可用空间包含云端音乐缓存的默认上限（2 GB），可在“设置 → 曲库与云端”中调整。
+2. .NET Runtime 或 .NET Desktop Runtime 均可；Windows App SDK 已随程序一起分发，无需单独安装。
+3. GPU 推理通过 DirectML 实现，支持 NVIDIA、AMD、Intel 显卡。人声分离时显存占用峰值约 2.5 GB。未检测到可用 GPU 时自动改用 CPU 推理，功能不受影响，但处理速度会下降。
+4. 人声分离结果按设定上限缓存，超出部分自动清理。
+5. 启用后，听感分析与歌词搜索在 NPU 上执行，人声分离与歌词识别仍使用 GPU 或 CPU。此功能尚未在 NPU 设备上完成验证。
+
+已知限制：目前仅提供 x64 版本，ARM64 设备可通过系统内置的 x64 仿真运行，未经验证；不支持 32 位（x86）系统。
 
 ## 功能
 
