@@ -52,6 +52,8 @@ Klang 是在用户本机运行的桌面应用。开发者不运营与本应用�
 
 应用发起的接口请求使用 HTTPS；封面与音频文件的下载地址由网易云音乐、QQ 音乐的接口返回，应用只接受对应平台域名下的地址。上述服务端会像任何网络服务一样看到请求方的 IP 地址和通用请求头；其对这些信息的处理由各服务方的隐私政策规定，开发者无法控制。
 
+启用地平线 6 游戏联动时，应用在本机回环地址 127.0.0.1 接收 UDP 驾驶数据，仅用于音量、播放、切歌与提示判定。遥测数据不会上传或保存。开发者显式设置 KLANG_FH6_DIAGNOSTICS 后，可在指定的本地文件记录最多五分钟的计数、时间戳、车速范围和状态，日志不含原始数据包或曲目标识。
+
 ### 4. 云端账号与登录凭据
 
 - 网易云音乐的登录方式为扫码或手动粘贴 Cookie；QQ 音乐的登录方式为 QQ 或微信扫码。应用不会获取或保存用户的网易云、QQ 或微信密码。
@@ -134,6 +136,8 @@ Notes:
 
 API requests made by the application use HTTPS; download addresses for cover images and audio files are returned by the NetEase Cloud Music and QQ Music APIs; only addresses on the respective platform's domains are accepted. As with any network service, the recipients can see the requester's IP address and standard request headers. Their handling of this information is governed by their own privacy policies, which the developer does not control.
 
+With Horizon 6 integration enabled, the app receives UDP driving data on the local loopback address 127.0.0.1 to control volume, playback, track skipping, and notifications. It does not upload or store the telemetry. When a developer explicitly sets KLANG_FH6_DIAGNOSTICS, the designated local file can record up to five minutes of counts, timestamps, speed ranges, and state. The log excludes raw packets and track identifiers.
+
 ### 4. Cloud accounts and credentials
 
 - NetEase Cloud Music sign-in is by QR code or by pasting a cookie manually; QQ Music sign-in is by scanning a QR code with QQ or WeChat. The application does not obtain or store the user's NetEase, QQ or WeChat password.
@@ -215,6 +219,8 @@ Bemærkninger:
 | Download af AI-komponenter | Hugging Face (huggingface.co), GitHub (github.com); når "NPU til baggrundsanalyse" er valgt, henter Windows ML NPU-runtimen til hardwaren fra Microsoft | Filforespørgsler uden personoplysninger | Kun når brugeren klikker på download under Indstillinger → AI-funktioner, eller første gang efter at NPU'en er valgt; AI-funktionerne er slået fra som standard |
 
 Programmets API-forespørgsler bruger HTTPS; downloadadresser til coverbilleder og lydfiler returneres af NetEase Cloud Music og QQ Music; kun adresser på den pågældende platforms domæner accepteres. Som ved enhver netværkstjeneste kan modtagerne se afsenderens IP-adresse og almindelige forespørgselshoveder. Deres behandling heraf er underlagt deres egne privatlivspolitikker, som udvikleren ikke har kontrol over.
+
+Når Horizon 6-integrationen er aktiveret, modtager appen køredata via UDP på den lokale loopback-adresse 127.0.0.1 til styring af lydstyrke, afspilning, nummerskift og beskeder. Telemetri uploades eller gemmes ikke. Når en udvikler angiver KLANG_FH6_DIAGNOSTICS, kan den valgte lokale fil registrere op til fem minutters tællinger, tidsstempler, hastighedsintervaller og tilstande. Loggen indeholder ingen rå pakker eller nummer-id’er.
 
 ### 4. Cloud-konti og loginoplysninger
 

@@ -20,6 +20,7 @@ public sealed partial class DesktopLyricWindow : Window
     private TrackItem? _track;
     private int _lastActiveIndex = -2;
 
+    public event EventHandler? PlayPauseRequested;
     public event EventHandler? PrevRequested;
     public event EventHandler? NextRequested;
     public event EventHandler? ClosedByUser;
@@ -136,7 +137,11 @@ public sealed partial class DesktopLyricWindow : Window
 
     private void PrevBtn_Click(object sender, RoutedEventArgs e) => PrevRequested?.Invoke(this, EventArgs.Empty);
     private void NextBtn_Click(object sender, RoutedEventArgs e) => NextRequested?.Invoke(this, EventArgs.Empty);
-    private void PlayPauseBtn_Click(object sender, RoutedEventArgs e) => AudioEngineService.Instance.TogglePlayPause();
+    private void PlayPauseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlayPauseRequested is { } requested) requested(this, EventArgs.Empty);
+        else AudioEngineService.Instance.TogglePlayPause();
+    }
 
     private void ChangeFont(int delta)
     {

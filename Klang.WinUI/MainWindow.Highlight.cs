@@ -94,19 +94,22 @@ public sealed partial class MainWindow
             // 没能安排淡入淡出（下一首是还没缓存的云端歌曲等）：直接切
             _hlEnd = -1;
             if (_playMode == "loop_single") { _hlTrackId = null; return; }
-            PlayNext();
+            PlayNextCore(_horizonPlayback.Token);
         }
     }
 
     private async Task SeekToHighlightAsync(TrackItem t, bool manageEnd)
     {
+        var horizonPlayback = _horizonPlayback.Token;
+        int seq = _playSeq;
+        bool IsCurrent() => !horizonPlayback.IsCancellationRequested && seq == _playSeq && _currentTrack == t;
         var engine = AudioEngineService.Instance;
         // 等引擎真的换到这首（上一首可能还在淡出；云端歌曲要先取音源）
         string? inst = AiAudioService.CanProcess(t) ? AiAudioService.InstrumentalPath(t) : null;   // K 歌模式下放的是伴奏
         bool IsThis() => engine.HasSource && engine.TotalDuration > 0 && engine.CurrentPath is { } p
             && (string.Equals(p, t.FilePath, StringComparison.OrdinalIgnoreCase) || string.Equals(p, inst, StringComparison.OrdinalIgnoreCase));
-        for (int i = 0; i < 150 && _currentTrack == t && !IsThis(); i++) await Task.Delay(100);
-        if (_currentTrack != t || !IsThis()) return;
+        for (int i = 0; i < 150 && IsCurrent() && !IsThis(); i++) await Task.Delay(100);
+        if (!IsCurrent() || !IsThis()) return;
 
         AiIndexService.Highlight? h = null;
         bool cached = AiIndexService.Instance.CachedHighlight(t) != null;
@@ -117,7 +120,7 @@ public sealed partial class MainWindow
             h = await AiIndexService.Instance.HighlightAsync(t);
         }
         catch (Exception ex) { App.LogError("Highlight", ex.Message); }
-        if (_currentTrack != t) return;
+        if (!IsCurrent() || !IsThis()) return;
 
         double total = engine.TotalDuration;
         if (h == null)

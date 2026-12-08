@@ -14,6 +14,7 @@ public class DspSampleProvider : ISampleProvider
 
     public WaveFormat WaveFormat => _source.WaveFormat;
 
+    private readonly HorizonEnvelope _horizon = new();
     private float _volume = 0.85f;
     public float Volume
     {
@@ -129,6 +130,7 @@ public class DspSampleProvider : ISampleProvider
     {
         int channels = WaveFormat.Channels;
         float vol = _volume * TrackGain;
+        _horizon.BeginBlock(WaveFormat.SampleRate);
 
         if (channels == 2)
         {
@@ -141,7 +143,7 @@ public class DspSampleProvider : ISampleProvider
                 if (Bypass) Processor.PushForSpectrum(left, right);
                 else Processor.ProcessStereo(ref left, ref right);
 
-                float g = vol * NextFade();
+                float g = vol * NextFade() * _horizon.Next();
                 if (Bypass && g == 1f) { span[i] = left; span[i + 1] = right; }
                 else { span[i] = Out(left * g); span[i + 1] = Out(right * g); }
             }
@@ -159,7 +161,7 @@ public class DspSampleProvider : ISampleProvider
                     mono = (mono + r) * 0.5f;
                 }
 
-                float g = vol * NextFade();
+                float g = vol * NextFade() * _horizon.Next();
                 span[i] = Bypass && g == 1f ? mono : Out(mono * g);
             }
         }
@@ -168,7 +170,7 @@ public class DspSampleProvider : ISampleProvider
             // 多声道（5.1 / 7.1 等）：不做立体声 DSP，但音量、回放增益与淡入淡出依然要生效
             for (int i = 0; i < span.Length; i += channels)
             {
-                float g = vol * NextFade();
+                float g = vol * NextFade() * _horizon.Next();
                 for (int c = 0; c < channels && i + c < span.Length; c++)
                 {
                     span[i + c] = Bypass && g == 1f ? span[i + c] : Out(span[i + c] * g);

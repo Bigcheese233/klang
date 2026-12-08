@@ -272,6 +272,9 @@ public static class L
             case Slider sl:
                 if (sl.Header is string sh) Do(sl, "Header", sh, s => sl.Header = s);
                 break;
+            case Expander expander when expander.Header is string header:
+                Do(expander, "Header", header, s => expander.Header = s);
+                break;
             case SelectorBarItem sbi:
                 Do(sbi, "Text", sbi.Text, s => sbi.Text = s);
                 break;

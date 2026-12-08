@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Klang_WinUI.Models;
@@ -73,18 +74,26 @@ public sealed partial class MainWindow
     }
 
     /// <summary>FM 放到头了：先要一批再放。</summary>
-    private async void FmPlayNextAfterFetch()
+    private async void FmPlayNextAfterFetch(CancellationToken horizonPlayback)
     {
         BottomTransportBar.UpdateLyricSnippet(L.T("正在获取下一首…"));
-        if (await FmFetchMoreAsync() && FmPickNext() is { } next) PlayTrack(next);
-        else BottomTransportBar.UpdateLyricSnippet(L.T("私人 FM 暂时取不到新歌"));
+        int seq = _playSeq;
+        bool fetched = await FmFetchMoreAsync();
+        if (horizonPlayback.IsCancellationRequested || seq != _playSeq) return;
+        if (fetched && FmPickNext() is { } next) PlayTrack(next, horizonPlayback: horizonPlayback);
+        else
+        {
+            BottomTransportBar.UpdateLyricSnippet(L.T("私人 FM 暂时取不到新歌"));
+            FinishHorizonPlaybackStart(horizonPlayback);
+        }
     }
 
     private async void FmDislike_Click(object sender, RoutedEventArgs e)
     {
         if (_fmSource is not { } src || _currentTrack is not { } t) return;
         var next = FmPickNext();
-        if (next != null) PlayTrack(next); else FmPlayNextAfterFetch();
+        _horizonPlayback.Cancel();
+        if (next != null) PlayTrack(next); else FmPlayNextAfterFetch(default);
         bool ok = await src.FmDislikeAsync(t.CloudId);
         BottomTransportBar.UpdateLyricSnippet(ok ? L.F("已减少推荐类似《{0}》的歌", t.Title) : L.T("反馈“不喜欢”失败"));
     }

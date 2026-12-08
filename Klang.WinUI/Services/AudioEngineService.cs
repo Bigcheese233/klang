@@ -610,6 +610,12 @@ public class AudioEngineService : IDisposable
         if (plan.Mode != "Exclusive") reasons.Add(L.T("未使用 WASAPI 独占，音频会经过 Windows 混音器"));
         if (!BypassDsp) reasons.Add(L.T("音效未绕过"));
         if (stretched) reasons.Add(L.T("正在变速"));
+        if (HorizonEnvelope.Target < 1f)
+        {
+            string horizon = L.F("地平线联动音量 {0}%", (int)Math.Round(HorizonEnvelope.Target * 100));
+            reasons.Add(horizon);
+            volume += " · " + horizon;
+        }
         if (_volume < 0.999f) reasons.Add(L.F("软件音量为 {0}%（需为 100%）", (int)Math.Round(_volume * 100)));
         if (rg) reasons.Add(L.T("回放增益已开启"));
         if (plan.Mode == "Exclusive")
@@ -777,17 +783,27 @@ public class AudioEngineService : IDisposable
         else Resume();
     }
 
+    private int _fadeStopSequence;
+
     /// <summary>
     /// 先把输出淡出再停止（切歌时避免电平突然截断造成的“啪”声）。
     /// 淡出只影响之后生成的采样，所以要再等一个输出缓冲的时间，让淡出的部分真正播完。
     /// </summary>
-    public async System.Threading.Tasks.Task FadeOutAndStopAsync()
+    public async System.Threading.Tasks.Task FadeOutAndStopAsync(System.Threading.CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return;
+        int seq = ++_fadeStopSequence;
         var dsp = _dspProvider;
         if (dsp != null && IsPlaying)
         {
             dsp.RequestFade(0f, 25);
             await System.Threading.Tasks.Task.Delay(LatencyMs + 45);
+        }
+        if (seq != _fadeStopSequence || !ReferenceEquals(dsp, _dspProvider)) return;
+        if (ct.IsCancellationRequested)
+        {
+            dsp?.RequestFade(1f, 25);
+            return;
         }
         Stop();
     }

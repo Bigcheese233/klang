@@ -18,6 +18,7 @@ public sealed partial class MiniPlayerWindow : Window
     private bool _isUserDraggingSlider;
 
     public event EventHandler? RestoreRequested;
+    public event EventHandler? PlayPauseRequested;
     public event EventHandler? PrevRequested;
     public event EventHandler? NextRequested;
     public event EventHandler<double>? SeekRequested;
@@ -154,7 +155,11 @@ public sealed partial class MiniPlayerWindow : Window
 
     private void MiniPrevBtn_Click(object sender, RoutedEventArgs e) => PrevRequested?.Invoke(this, EventArgs.Empty);
     private void MiniNextBtn_Click(object sender, RoutedEventArgs e) => NextRequested?.Invoke(this, EventArgs.Empty);
-    private void MiniPlayPauseBtn_Click(object sender, RoutedEventArgs e) => AudioEngineService.Instance.TogglePlayPause();
+    private void MiniPlayPauseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (PlayPauseRequested is { } requested) requested(this, EventArgs.Empty);
+        else AudioEngineService.Instance.TogglePlayPause();
+    }
 
     private static string FormatTime(double seconds)
     {

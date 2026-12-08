@@ -56,6 +56,23 @@ internal sealed class TaskbarSnapPreviewWindow : IDisposable
         _painted = null;
     }
 
+    // Used by a separate instance for the radio card. Never attach it to the game window.
+    internal void ShowCard(ScreenRect bounds, Action<CanvasDrawingSession> draw)
+    {
+        EnsureWindow();
+        using var image = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), bounds.Width, bounds.Height, 96);
+        using (var ds = image.CreateDrawingSession())
+        {
+            ds.Clear(Color.FromArgb(0, 0, 0, 0));
+            draw(ds);
+        }
+        Present(image, bounds);
+        TaskbarNative.PlaceOnTop(_hwnd, bounds);
+        ShowWindow(_hwnd, 4);
+    }
+
+    internal void MoveCard(ScreenRect bounds) => TaskbarNative.PlaceOnTop(_hwnd, bounds);
+
     private void Paint(ScreenRect bounds, SnapStage stage, bool dark, double scale)
     {
         int width = bounds.Width, height = bounds.Height;
@@ -76,6 +93,12 @@ internal sealed class TaskbarSnapPreviewWindow : IDisposable
             ds.DrawText(L.T(stage == SnapStage.Confirm ? "松手固定播控" : "将播控移动到此处"),
                 new Windows.Foundation.Rect(0, 0, width, height), ink, format);
         }
+        Present(image, bounds);
+    }
+
+    private void Present(CanvasRenderTarget image, ScreenRect bounds)
+    {
+        int width = bounds.Width, height = bounds.Height;
         var pixels = image.GetPixelBytes();
         var screen = GetDC(IntPtr.Zero);
         var memory = CreateCompatibleDC(screen);

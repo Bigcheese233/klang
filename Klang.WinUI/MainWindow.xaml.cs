@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -90,8 +91,16 @@ public sealed partial class MainWindow : Window
 
         // 1b. 系统媒体控件 (SMTC)：多媒体键与系统浮层
         _media.Initialize(this.DispatcherQueue);
-        _media.PlayRequested += () => { if (!AudioEngineService.Instance.IsPlaying) TogglePlayPause(); };
-        _media.PauseRequested += () => { if (AudioEngineService.Instance.IsPlaying) AudioEngineService.Instance.Pause(); };
+        _media.PlayRequested += () =>
+        {
+            _horizonPlayback.Cancel();
+            if (!AudioEngineService.Instance.IsPlaying) TogglePlayPause();
+        };
+        _media.PauseRequested += () =>
+        {
+            if (_horizonPlayback.Cancel()) PauseHorizonPlayback();
+            else AudioEngineService.Instance.Pause();
+        };
         _media.NextRequested += PlayNext;
         _media.PrevRequested += PlayPrev;
         _media.SeekRequested += pos =>
@@ -171,16 +180,20 @@ public sealed partial class MainWindow : Window
         // 曲目自然播放结束，自动切下一首
         AudioEngineService.Instance.TrackEnded += () =>
         {
+            var horizonPlayback = _horizonPlayback.Token;
+            int seq = Volatile.Read(ref _playSeq);
             DispatcherQueue.SafeEnqueue(() =>
             {
+                if (horizonPlayback.IsCancellationRequested || seq != _playSeq) return;
+                _horizonDiagnostics?.PlaybackEvent("natural_track_end");
                 _endedNaturally = true;   // 引擎此时已复位，听了多少得靠这个标记告诉漫游模型：整首都听完了
                 if (_playMode == "loop_single" && _currentTrack != null)
                 {
-                    PlayTrack(_currentTrack);
+                    PlayTrack(_currentTrack, horizonPlayback: horizonPlayback);
                 }
                 else
                 {
-                    PlayNext();
+                    PlayNextCore(horizonPlayback);
                 }
             });
         };
@@ -350,6 +363,7 @@ public sealed partial class MainWindow : Window
 
         this.Closed += (s, e) =>
         {
+            StopHorizon();
             _tray?.Dispose();
             _tray = null;
             SaveWindowAndAudioState();
@@ -363,6 +377,7 @@ public sealed partial class MainWindow : Window
             CrashReporter.Stop();   // 放在最后：退出过程中崩溃也算异常结束，下次启动会报告
         };
 
+        ConfigureHorizon();
         if (State.TaskbarPlayerEnabled) SetTaskbarPlayerEnabled(true);
     }
 
@@ -552,8 +567,10 @@ public sealed partial class MainWindow : Window
 
     #region 播放控制
 
-    private void PlayTrack(TrackItem track, bool autoPlay = true)
+    private void PlayTrack(TrackItem track, bool autoPlay = true, CancellationToken horizonPlayback = default)
     {
+        if (horizonPlayback.IsCancellationRequested) return;
+        if (!horizonPlayback.CanBeCanceled) _horizonPlayback.Cancel();
         if (MvLayer.IsOpen) CloseMv(resume: false);   // 切到别的歌（媒体键、托盘菜单等）：关掉 MV，不再恢复原来的歌
         CrashReporter.Note($"{(autoPlay ? "播放" : "载入")}：{track.Artist} - {track.Title}" +
             (track.IsOnline ? $"（{Services.Cloud.CloudSources.For(track)?.DisplayName ?? track.CloudSource}）" :$"（{System.IO.Path.GetExtension(track.FilePath)} {track.SampleRate}Hz/{track.BitDepth}bit）") +
@@ -562,6 +579,7 @@ public sealed partial class MainWindow : Window
         if (autoPlay && track.IsMissing && !track.IsOnline)
         {
             BottomTransportBar.UpdateLyricSnippet(L.T("文件丢失，无法播放：") + System.IO.Path.GetFileName(track.FilePath));
+            FinishHorizonPlaybackStart(horizonPlayback);
             return;
         }
         if (autoPlay)
@@ -635,17 +653,19 @@ public sealed partial class MainWindow : Window
         AudioEngineService.Instance.SetTrackReplayGain(track.ReplayGainDb, track.ReplayPeak);
 
         _playSeq++;
+        if (_adoptingMix) _horizonPlayingTrack = track;
         if (track.IsOnline)
         {
             // 混音接管过来的云端曲目：引擎已经在播了，这里只补歌词、封面等，不能再停掉重播
-            _ = PlayOnlineAsync(track, autoPlay, adopted: _adoptingMix);
+            _ = PlayOnlineAsync(track, autoPlay, _adoptingMix, horizonPlayback);
             return;
         }
 
         if (autoPlay && !_adoptingMix && !string.IsNullOrEmpty(track.FilePath))
         {
-            _ = PlayLocalAsync(track.FilePath, track.StartTime, track.EndTime, _playSeq);
+            _ = PlayLocalAsync(track.FilePath, track.StartTime, track.EndTime, _playSeq, horizonPlayback);
         }
+        else if (!_adoptingMix) FinishHorizonPlaybackStart(horizonPlayback);
     }
 
     private int _playSeq;
@@ -702,14 +722,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>正在播放时先淡出旧曲再起播，避免切歌时电平突然截断的爆音。</summary>
-    private async System.Threading.Tasks.Task PlayLocalAsync(string path, double start, double end, int seq)
+    private async System.Threading.Tasks.Task PlayLocalAsync(string path, double start, double end, int seq,
+        CancellationToken horizonPlayback)
     {
         var engine = AudioEngineService.Instance;
-        if (engine.IsPlaying)
-        {
-            await engine.FadeOutAndStopAsync();
-            if (seq != _playSeq) return; // 期间又切了别的曲目
-        }
+        if (engine.IsPlaying) await engine.FadeOutAndStopAsync(horizonPlayback);
+        if (seq != _playSeq || horizonPlayback.IsCancellationRequested) return;
         // K 歌模式：已经分离过的歌直接放伴奏；没分离过的先放原曲，分离好后无缝换过去
         var track = _currentTrack != null && _currentTrack.FilePath == path ? _currentTrack : null;
         var inst = track != null ? KaraokeSourceFor(track) : null;
@@ -724,6 +742,8 @@ public sealed partial class MainWindow : Window
             engine.Play(path, start, end);
             if (_karaoke && track != null) _ = ApplyKaraokeAsync(track);
         }
+        if (engine.IsPlaying) _horizonPlayingTrack = track;
+        FinishHorizonPlaybackStart(horizonPlayback);
     }
 
     private System.Threading.CancellationTokenSource? _metaCts;
@@ -768,43 +788,48 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    private System.Threading.CancellationTokenSource? _onlineCts;
+    private CancellationTokenSource? _onlineCts;
+    private bool _pendingOnlineStart;
     private string _onlineStatus = "";
 
     /// <summary>云端曲目：取直链并下载缓存后播放，同时异步加载歌词。后点的曲目会取消先前的请求。</summary>
-    private async System.Threading.Tasks.Task PlayOnlineAsync(TrackItem track, bool autoPlay, bool adopted = false)
+    private async System.Threading.Tasks.Task PlayOnlineAsync(TrackItem track, bool autoPlay, bool adopted,
+        CancellationToken horizonPlayback)
     {
         _onlineCts?.Cancel();
         _onlineStatus = "";
-        var cts = _onlineCts = new System.Threading.CancellationTokenSource();
+        using var cts = horizonPlayback.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(horizonPlayback)
+            : new CancellationTokenSource();
+        _onlineCts = cts;
+        _pendingOnlineStart = autoPlay && !adopted;
         var ct = cts.Token;
-        var source = Services.Cloud.CloudSources.For(track);
-        if (source == null)
-        {
-            // 来源已不存在（例如曲目来自之后被移除的平台）
-            _onlineStatus = L.T("无法获取音源（不支持的云端来源）");
-            BottomTransportBar.UpdateLyricSnippet(_onlineStatus);
-            return;
-        }
-
         int seq = _playSeq;
-
-        // 歌词与音源并行获取（淡出旧曲的同时就开始请求）
-        var lyricTask = source.GetLyricsAsync(track.CloudId, ct);
-        if (!adopted)
-        {
-            BottomTransportBar.UpdateLyricSnippet(autoPlay ? L.T("正在获取云端音源…") : L.T("云端曲目"));
-
-            await AudioEngineService.Instance.FadeOutAndStopAsync();
-            // 上一首云端歌曲边下边播还没下完的，已经不听了：停止下载（预缓冲的下载不受影响）
-            Services.Cloud.ProgressiveDownload.CancelPlaybackDownloads();
-            if (ct.IsCancellationRequested || seq != _playSeq) return;
-        }
-
+        bool started = adopted;
         try
         {
+            var source = Services.Cloud.CloudSources.For(track);
+            if (source == null)
+            {
+                _onlineStatus = L.T("无法获取音源（不支持的云端来源）");
+                BottomTransportBar.UpdateLyricSnippet(_onlineStatus);
+                return;
+            }
+
+            // 歌词与音源并行获取（淡出旧曲的同时就开始请求）
+            var lyricTask = source.GetLyricsAsync(track.CloudId, ct);
+            if (!adopted)
+            {
+                BottomTransportBar.UpdateLyricSnippet(autoPlay ? L.T("正在获取云端音源…") : L.T("云端曲目"));
+                await AudioEngineService.Instance.FadeOutAndStopAsync(ct);
+                if (ct.IsCancellationRequested || seq != _playSeq) return;
+                // 上一首云端歌曲边下边播还没下完的，已经不听了：停止下载（预缓冲的下载不受影响）
+                Services.Cloud.ProgressiveDownload.CancelPlaybackDownloads();
+            }
+
             bool ok = await source.ResolveAsync(track, ct);
-            if (ct.IsCancellationRequested || _currentTrack != track) return;
+            if (ct.IsCancellationRequested || seq != _playSeq || _currentTrack != track) return;
+            _pendingOnlineStart = false;
 
             if (!ok)
             {
@@ -823,6 +848,8 @@ public sealed partial class MainWindow : Window
                     var inst = KaraokeSourceFor(track);
                     if (inst != null) { engine.Play(inst); _playingInstrumental = engine.HasSource; }
                     if (!engine.HasSource) engine.Play(track.FilePath);
+                    started = engine.IsPlaying;
+                    if (started) _horizonPlayingTrack = track;
                     if (_karaoke && !_playingInstrumental) _ = ApplyKaraokeAsync(track);
                 }
                 // 云端音源缓存到本地后才有波形；边下边播时等整首下完再算
@@ -838,7 +865,7 @@ public sealed partial class MainWindow : Window
 
             // 歌词与音源是否可用无关，都照常显示
             var bundle = await lyricTask;
-            if (ct.IsCancellationRequested || _currentTrack != track) return;
+            if (ct.IsCancellationRequested || seq != _playSeq || _currentTrack != track) return;
             if (!string.IsNullOrWhiteSpace(bundle.Lrc) && !LyricsService.HasChosen(track.Id))   // 用户选定过歌词就不覆盖
             {
                 var lines = LyricsService.Instance.ParseLrc(bundle.Lrc, bundle.Trans, bundle.Roma);
@@ -850,7 +877,17 @@ public sealed partial class MainWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (_currentTrack == track) BottomTransportBar.UpdateLyricSnippet(L.T("云端播放失败：") + ex.Message);
+            if (!ct.IsCancellationRequested && seq == _playSeq && _currentTrack == track)
+                BottomTransportBar.UpdateLyricSnippet(L.T("云端播放失败：") + ex.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_onlineCts, cts))
+            {
+                _onlineCts = null;
+                _pendingOnlineStart = false;
+                if (!started && seq == _playSeq) FinishHorizonPlaybackStart(horizonPlayback);
+            }
         }
     }
 
@@ -1232,9 +1269,15 @@ public sealed partial class MainWindow : Window
 
     private void TogglePlayPause()
     {
+        bool ownedPlayback = _horizonPlayback.Cancel();
         // MV 播放中：系统媒体键 / 托盘菜单的播放暂停作用于 MV
         if (MvLayer.IsOpen) { MvLayer.TogglePlayPause(); return; }
         var engine = AudioEngineService.Instance;
+        if (ownedPlayback && !engine.IsPlaying)
+        {
+            PauseHorizonPlayback();
+            return;
+        }
         if (_currentTrack != null && !engine.HasSource)
         {
             // 恢复的曲目 / 播放已结束：从头开始播放
@@ -1249,6 +1292,13 @@ public sealed partial class MainWindow : Window
         {
             engine.TogglePlayPause();
         }
+    }
+
+    private void ToggleAuxiliaryAudioPlayback(object? sender, EventArgs e)
+    {
+        var engine = AudioEngineService.Instance;
+        if (_horizonPlayback.Cancel() && !engine.IsPlaying) PauseHorizonPlayback();
+        else engine.TogglePlayPause();
     }
 
     private TrackItem? _preChosenNext;
@@ -1302,6 +1352,13 @@ public sealed partial class MainWindow : Window
 
     private void PlayNext()
     {
+        _horizonPlayback.Cancel();
+        PlayNextCore(default);
+    }
+
+    private void PlayNextCore(CancellationToken horizonPlayback)
+    {
+        if (horizonPlayback.IsCancellationRequested) return;
         if (MvLayer.IsOpen) CloseMv(resume: false);
         TrackItem? next; string? reason; bool byRoam;
         if (_preChosenNext != null)
@@ -1312,12 +1369,13 @@ public sealed partial class MainWindow : Window
         else next = PickNextTrack(out reason, out byRoam);
         if (next == null)
         {
-            if (FmActive) FmPlayNextAfterFetch();   // FM 放到头了：再要一批
+            if (FmActive) FmPlayNextAfterFetch(horizonPlayback);   // FM 放到头了：再要一批
+            else FinishHorizonPlaybackStart(horizonPlayback);
             return;
         }
 
         _nextByRoam = byRoam;
-        PlayTrack(next);
+        PlayTrack(next, horizonPlayback: horizonPlayback);
         if (reason != null) BottomTransportBar.UpdateLyricSnippet(L.T("漫游 · ") + reason);
     }
 
@@ -1450,7 +1508,7 @@ public sealed partial class MainWindow : Window
         string? reason = _preChosenReason;
         _preChosenNext = null;
         _adoptingMix = true;
-        try { PlayTrack(next); }
+        try { PlayTrack(next, horizonPlayback: _horizonPlayback.Token); }
         finally { _adoptingMix = false; }
         var mp = _mixPlan; _mixPlan = null;
         string mixText = mp == null ? L.T("高潮连播")
@@ -1462,6 +1520,7 @@ public sealed partial class MainWindow : Window
 
     private void PlayPrev()
     {
+        _horizonPlayback.Cancel();
         if (MvLayer.IsOpen) CloseMv(resume: false);
         var tracks = LeftNavPane.Queue;
         if (tracks.Count == 0) return;
@@ -1850,6 +1909,7 @@ public sealed partial class MainWindow : Window
         if (_desktopLyricWindow == null)
         {
             _desktopLyricWindow = new DesktopLyricWindow();
+            _desktopLyricWindow.PlayPauseRequested += ToggleAuxiliaryAudioPlayback;
             _desktopLyricWindow.PrevRequested += (s, ev) => PlayPrev();
             _desktopLyricWindow.NextRequested += (s, ev) => PlayNext();
             _desktopLyricWindow.ClosedByUser += (s, ev) =>
@@ -1925,6 +1985,7 @@ public sealed partial class MainWindow : Window
         {
             _miniPlayerWindow = new MiniPlayerWindow();
             ThemeService.Apply(_miniPlayerWindow, State.Theme);
+            _miniPlayerWindow.PlayPauseRequested += ToggleAuxiliaryAudioPlayback;
             _miniPlayerWindow.PrevRequested += (s, ev) => PlayPrev();
             _miniPlayerWindow.NextRequested += (s, ev) => PlayNext();
             _miniPlayerWindow.SeekRequested += (s, pos) =>
@@ -2167,6 +2228,7 @@ public sealed partial class MainWindow : Window
     {
         var source = Services.Cloud.CloudSources.For(track);
         if (source == null || !source.SupportsMv || MvLayer.IsOpen) return;
+        _horizonPlayback.Cancel();
         CrashReporter.Note($"播放 MV：{track.Artist} - {track.Title}");
         if (ImmersiveLayer.IsOpen) CloseImmersive();
         if (GalleryLayer.Visibility == Visibility.Visible) CloseGallery();
@@ -2421,6 +2483,11 @@ public sealed partial class MainWindow : Window
                 RequestedTheme = ThemeService.ToElementTheme(State.Theme)
             };
 
+            dialog.HorizonChanged += ConfigureHorizon;
+            dialog.HorizonPreview += PreviewHorizon;
+            dialog.HorizonDemo += RunHorizonPreview;
+            dialog.Closed += (_, _) => FinishHorizonPreview();
+            dialog.HorizonStatus = () => _horizonStatus;
             dialog.BackdropChanged += ApplyBackdrop;
             dialog.ThemeChanged += theme =>
             {

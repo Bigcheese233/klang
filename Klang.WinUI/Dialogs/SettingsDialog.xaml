@@ -72,6 +72,9 @@
             <NavigationViewItem Content="播放与音频" Tag="playback">
                 <NavigationViewItem.Icon><FontIcon Glyph="&#xE767;" /></NavigationViewItem.Icon>
             </NavigationViewItem>
+            <NavigationViewItem Content="游戏联动" Tag="horizon">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
             <NavigationViewItem Content="曲库与云端" Tag="library">
                 <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;" /></NavigationViewItem.Icon>
             </NavigationViewItem>
@@ -289,6 +292,84 @@
                             </ComboBox>
                         </Grid>
                     </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ============ 游戏联动 ============ -->
+            <ScrollViewer x:Name="PageHorizon" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="0,0,12,12" Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock FontSize="20" FontWeight="SemiBold" Text="游戏联动" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Content="恢复默认" Click="ResetHorizonSettings_Click" />
+                    </Grid>
+                    <Border Style="{StaticResource SettingGroup}" Padding="14,12">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="极限竞速：地平线 6" VerticalAlignment="Center" />
+                                <ToggleSwitch Grid.Column="1" x:Name="HorizonEnabled" MinWidth="0" OnContent="" OffContent="" AutomationProperties.Name="地平线 6 联动" Toggled="HorizonOptionChanged"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="HorizonStatusText" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextWrapping="Wrap" />
+                                <Button Grid.Column="1" Content="试听 8 秒" Click="DemoHorizon" ToolTipService.ToolTip="先播放一首歌，再模拟驾驶、暂停和恢复。再次点击可结束。" />
+                            </Grid>
+                            <TextBlock FontSize="12" TextWrapping="Wrap" Text="在游戏的「设置 → HUD 与游戏玩法」中启用数据输出，地址填 127.0.0.1，端口与下方保持一致。" />
+                            <Grid ColumnDefinitions="*,126,Auto" ColumnSpacing="8">
+                                <TextBlock Text="本机 UDP 端口" VerticalAlignment="Center" />
+                                <TextBox Grid.Column="1" x:Name="HorizonPort" MaxLength="5" AutomationProperties.Name="UDP 端口" />
+                                <Button Grid.Column="2" Content="应用" Click="ApplyHorizonPort" />
+                            </Grid>
+                            <TextBlock x:Name="PortError" Visibility="Collapsed" Style="{StaticResource Desc}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingGroup}" Padding="14,12">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="游戏原声音乐" FontWeight="Medium" />
+                            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Text="优先建议先切到「关闭电台」，再在游戏的控制设置中解除「切换电台」的按键绑定。部分赛事或任务会要求切回指定电台，遇到时请恢复绑定。" />
+                            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       Text="如果想保留切台键，可在「设置 → 音频」把「音乐」调到 0，避免游戏电台和 Klang 叠音。关闭「电台 DJ」只会关闭主持人讲话。" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingGroup}" Padding="14,12">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Text="驾驶时的 Klang 音量" FontWeight="Medium" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="1" x:Name="HorizonDrivingLevel" />
+                            </Grid>
+                            <Slider x:Name="HorizonDriving" Minimum="0" Maximum="100" StepFrequency="5"
+                                    AutomationProperties.Name="驾驶时的 Klang 音量" ValueChanged="HorizonVolumeChanged" />
+                            <TextBlock Text="100% 为播放器当前主音量。联动结束后恢复主音量。" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="遥测暂停时的相对音量" Style="{StaticResource Label}" />
+                                <TextBlock Grid.Column="1" x:Name="HorizonLevel" />
+                            </Grid>
+                            <Slider x:Name="HorizonQuiet" Minimum="0" Maximum="100" StepFrequency="5" AutomationProperties.Name="遥测暂停时的相对音量" ValueChanged="HorizonVolumeChanged"/>
+                            <TextBlock Text="按上方驾驶音量计算。停发 1.2 秒后淡出，恢复驾驶时淡入。菜单、回放、倒带均可能触发。" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <CheckBox x:Name="HorizonPlay" Content="首次驾驶时自动播放当前曲目" Click="HorizonOptionChanged" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <CheckBox x:Name="HorizonShow" Content="显示歌曲提示" MinWidth="0" Click="HorizonOptionChanged" />
+                                <ComboBox Grid.Column="1" x:Name="HorizonDuration" MinWidth="112" VerticalAlignment="Center"
+                                          AutomationProperties.Name="歌曲提示时长" SelectionChanged="HorizonDurationChanged" />
+                                <Button Grid.Column="2" Content="预览" Click="PreviewHorizonCard"
+                                        ToolTipService.ToolTip="再次点击可关闭预览" />
+                            </Grid>
+                            <CheckBox x:Name="HorizonPadPrevious" Content="手柄方向键左：上一首" Click="HorizonOptionChanged" />
+                            <CheckBox x:Name="HorizonPadNext" Content="手柄方向键右：下一首" Click="HorizonOptionChanged" />
+                            <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="读取第一个 XInput 手柄。可只开启一个方向，另一侧留给游戏。启用的方向可能同时触发游戏原有操作。" />
+                        </StackPanel>
+                    </Border>
+                    <Expander Header="高级设置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <CheckBox x:Name="HorizonPauseAtZeroSpeed" Content="车速为 0 时视为遥测暂停" MinWidth="0" Click="HorizonOptionChanged" />
+                            <ComboBox Grid.Column="1" x:Name="HorizonZeroSpeedDelay" MinWidth="100" VerticalAlignment="Center"
+                                      AutomationProperties.Name="零车速暂停等待时间" SelectionChanged="HorizonZeroSpeedDelayChanged" />
+                        </Grid>
+                        <TextBlock Text="开启后，车速持续为 0 达到所选时长，便会降低音乐音量并暂停手柄方向键切歌。" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </ScrollViewer>
 

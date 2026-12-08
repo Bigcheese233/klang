@@ -15,7 +15,7 @@ public sealed partial class SettingsDialog : ContentDialog
     /// <summary>曲库内容被设置页改变（重新扫描 / 清空）。</summary>
     public event Action? LibraryChanged;
 
-    private readonly bool _loading = true;
+    private bool _loading = true;
     private bool _clearArmed;
 
     private static AppState State => StateService.Instance.State;
@@ -83,6 +83,20 @@ public sealed partial class SettingsDialog : ContentDialog
         RebuildFolderList();
         AppVersionText.Text = L.F("版本 {0}（WinUI 3）", UpdateService.CurrentVersionText);
 
+        for (int ms = HorizonSession.ZeroSpeedPauseStepMs; ms <= HorizonSession.MaxZeroSpeedPauseMs; ms += HorizonSession.ZeroSpeedPauseStepMs)
+            HorizonZeroSpeedDelay.Items.Add(new ComboBoxItem { Content = L.F("{0:0.0} 秒", ms / 1000d), Tag = ms });
+        for (int seconds = 1; seconds <= HorizonTrackAnnouncement.MaxSeconds; seconds++)
+            HorizonDuration.Items.Add(new ComboBoxItem { Content = L.F("{0} 秒", seconds), Tag = seconds });
+        HorizonDuration.Items.Add(new ComboBoxItem { Content = L.T("持续显示"), Tag = HorizonTrackAnnouncement.Continuous });
+        LoadHorizonSettings();
+        var statusTimer = DispatcherQueue.CreateTimer();
+        statusTimer.Interval = TimeSpan.FromMilliseconds(400);
+        statusTimer.Tick += (_, _) =>
+        {
+            if (PageHorizon.Visibility == Visibility.Visible) RefreshHorizon();
+        };
+        Opened += (_, _) => { RefreshHorizon(); statusTimer.Start(); };
+        Closed += (_, _) => statusTimer.Stop();
         _loading = false;
 
         UpdateSaveFolderText();
@@ -99,6 +113,118 @@ public sealed partial class SettingsDialog : ContentDialog
     }
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => FitToWindow();
+
+    internal event Action? HorizonChanged;
+    internal event Action? HorizonPreview;
+    internal event Action? HorizonDemo;
+    private void LoadHorizonSettings()
+    {
+        HorizonEnabled.IsOn = State.HorizonEnabled;
+        HorizonPort.Text = State.HorizonPort.ToString();
+        HorizonPauseAtZeroSpeed.IsChecked = State.HorizonPauseAtZeroSpeed;
+        HorizonZeroSpeedDelay.SelectedIndex = HorizonSession.NormalizeZeroSpeedPause(State.HorizonZeroSpeedPauseMs)
+            / HorizonSession.ZeroSpeedPauseStepMs - 1;
+        HorizonPlay.IsChecked = State.HorizonAutoPlay;
+        HorizonShow.IsChecked = State.HorizonOverlay;
+        int duration = HorizonTrackAnnouncement.NormalizeDuration(State.HorizonOverlaySeconds);
+        HorizonDuration.SelectedIndex = duration == HorizonTrackAnnouncement.Continuous
+            ? HorizonTrackAnnouncement.MaxSeconds : duration - 1;
+        HorizonPadPrevious.IsChecked = State.HorizonPreviousEnabled;
+        HorizonPadNext.IsChecked = State.HorizonNextEnabled;
+        HorizonDriving.Value = Math.Clamp(State.HorizonDrivingPercent, 0, 100);
+        HorizonDrivingLevel.Text = (int)HorizonDriving.Value + "%";
+        HorizonQuiet.Value = Math.Clamp(State.HorizonQuietPercent, 0, 100);
+        HorizonLevel.Text = (int)HorizonQuiet.Value + "%";
+    }
+
+    private void ResetHorizonSettings_Click(object sender, RoutedEventArgs args)
+    {
+        if (_loading) return;
+        _loading = true;
+        try
+        {
+            State.ResetHorizonSettings();
+            LoadHorizonSettings();
+            PortError.Visibility = Visibility.Collapsed;
+        }
+        finally { _loading = false; }
+        StateService.Instance.RequestSave();
+        HorizonChanged?.Invoke();
+        RefreshHorizon();
+    }
+
+    private void DemoHorizon(object sender, RoutedEventArgs args)
+    {
+        if (!AudioEngineService.Instance.IsPlaying)
+        {
+            PortError.Text = L.T("请先播放一首歌，再试听联动。");
+            PortError.Visibility = Visibility.Visible;
+            return;
+        }
+        PortError.Visibility = Visibility.Collapsed;
+        HorizonDemo?.Invoke();
+        RefreshHorizon();
+    }
+    internal Func<string>? HorizonStatus { get; set; }
+
+    private void RefreshHorizon()
+    {
+        string text = HorizonStatus?.Invoke() ?? "";
+        if (HorizonStatusText.Text != text) HorizonStatusText.Text = text;
+    }
+
+    private void ApplyHorizonPort(object sender, RoutedEventArgs args)
+    {
+        if (!int.TryParse(HorizonPort.Text, out int port) || !HorizonSession.ValidPort(port))
+        {
+            PortError.Text = L.T("请输入 1024 至 65535 的整数，并避开游戏占用的 5200 至 5300。");
+            PortError.Visibility = Visibility.Visible;
+            return;
+        }
+        PortError.Visibility = Visibility.Collapsed;
+        State.HorizonPort = port;
+        HorizonOptionChanged(sender, args);
+    }
+
+    private void PreviewHorizonCard(object sender, RoutedEventArgs args) => HorizonPreview?.Invoke();
+
+    private void HorizonZeroSpeedDelayChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loading || HorizonZeroSpeedDelay.SelectedItem is not ComboBoxItem { Tag: int milliseconds }) return;
+        State.HorizonZeroSpeedPauseMs = milliseconds;
+        StateService.Instance.RequestSave();
+    }
+
+    private void HorizonDurationChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_loading || HorizonDuration.SelectedItem is not ComboBoxItem { Tag: int seconds }) return;
+        State.HorizonOverlaySeconds = seconds;
+        StateService.Instance.RequestSave();
+    }
+
+    private void HorizonVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs args)
+    {
+        if (_loading) return;
+        State.HorizonDrivingPercent = (int)HorizonDriving.Value;
+        HorizonDrivingLevel.Text = State.HorizonDrivingPercent + "%";
+        State.HorizonQuietPercent = (int)HorizonQuiet.Value;
+        HorizonLevel.Text = State.HorizonQuietPercent + "%";
+        StateService.Instance.RequestSave();
+    }
+
+    private void HorizonOptionChanged(object sender, RoutedEventArgs args)
+    {
+        if (_loading) return;
+        State.HorizonEnabled = HorizonEnabled.IsOn;
+        State.HorizonPauseAtZeroSpeed = HorizonPauseAtZeroSpeed.IsChecked == true;
+        State.HorizonAutoPlay = HorizonPlay.IsChecked == true;
+        State.HorizonOverlay = HorizonShow.IsChecked == true;
+        State.HorizonGamepadPrevious = HorizonPadPrevious.IsChecked == true;
+        State.HorizonGamepadNext = HorizonPadNext.IsChecked == true;
+        StateService.Instance.RequestSave();
+        HorizonChanged?.Invoke();
+        RefreshHorizon();
+    }
 
     private void ExclusiveSwitch_Toggled(object sender, RoutedEventArgs e)
     {
@@ -279,6 +405,8 @@ public sealed partial class SettingsDialog : ContentDialog
         PageAppearance.Visibility = tag == "appearance" ? Visibility.Visible : Visibility.Collapsed;
         PageLyrics.Visibility = tag == "lyrics" ? Visibility.Visible : Visibility.Collapsed;
         PagePlayback.Visibility = tag == "playback" ? Visibility.Visible : Visibility.Collapsed;
+        PageHorizon.Visibility = tag == "horizon" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "horizon") RefreshHorizon();
         PageLibrary.Visibility = tag == "library" ? Visibility.Visible : Visibility.Collapsed;
         PageAbout.Visibility = tag == "about" ? Visibility.Visible : Visibility.Collapsed;
         PageAi.Visibility = tag == "ai" ? Visibility.Visible : Visibility.Collapsed;

@@ -100,6 +100,39 @@ public class SmartPlaylistDef
 
 public class AppState
 {
+    public bool HorizonEnabled { get; set; }
+    public int HorizonPort { get; set; } = HorizonSession.DefaultPort;
+    public int HorizonDrivingPercent { get; set; } = 70;
+    public int HorizonQuietPercent { get; set; } = 15;
+    public bool HorizonPauseAtZeroSpeed { get; set; } = true;
+    public int HorizonZeroSpeedPauseMs { get; set; } = HorizonSession.DefaultZeroSpeedPauseMs;
+    public bool HorizonAutoPlay { get; set; } = true;
+    public bool HorizonOverlay { get; set; } = true;
+    public int HorizonOverlaySeconds { get; set; } = HorizonTrackAnnouncement.DefaultSeconds;
+    // 旧版总开关只用于读取还没有单独设置的方向。
+    public bool? HorizonGamepad { get; set; }
+    public bool? HorizonGamepadPrevious { get; set; }
+    public bool? HorizonGamepadNext { get; set; }
+    internal bool HorizonPreviousEnabled => HorizonGamepadPrevious ?? HorizonGamepad ?? false;
+    internal bool HorizonNextEnabled => HorizonGamepadNext ?? HorizonGamepad ?? true;
+
+    internal void ResetHorizonSettings()
+    {
+        var defaults = new AppState();
+        HorizonEnabled = defaults.HorizonEnabled;
+        HorizonPort = defaults.HorizonPort;
+        HorizonDrivingPercent = defaults.HorizonDrivingPercent;
+        HorizonQuietPercent = defaults.HorizonQuietPercent;
+        HorizonPauseAtZeroSpeed = defaults.HorizonPauseAtZeroSpeed;
+        HorizonZeroSpeedPauseMs = defaults.HorizonZeroSpeedPauseMs;
+        HorizonAutoPlay = defaults.HorizonAutoPlay;
+        HorizonOverlay = defaults.HorizonOverlay;
+        HorizonOverlaySeconds = defaults.HorizonOverlaySeconds;
+        HorizonGamepad = defaults.HorizonGamepad;
+        HorizonGamepadPrevious = defaults.HorizonGamepadPrevious;
+        HorizonGamepadNext = defaults.HorizonGamepadNext;
+    }
+
     public double Volume { get; set; } = 0.85;
     public string PlayMode { get; set; } = "loop_list";
     public string AutoMixLength { get; set; } = "normal";   // 混音时长：short | normal | long

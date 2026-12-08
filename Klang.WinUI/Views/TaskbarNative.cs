@@ -258,6 +258,20 @@ internal static class TaskbarNative
     public static bool LeftButtonDown() => (GetAsyncKeyState(0x01) & 0x8000) != 0;
 
     /// <summary>窗口当前 DPI 缩放（96 = 1.0）。</summary>
+    internal static IntPtr ForegroundFor(int pid)
+    {
+        var hwnd = GetForegroundWindow();
+        GetWindowThreadProcessId(hwnd, out uint id);
+        return pid > 0 && id == pid ? hwnd : IntPtr.Zero;
+    }
+
+    internal static ScreenRect ClientBounds(IntPtr hwnd)
+    {
+        var origin = new Point();
+        if (!GetClientRect(hwnd, out var rect) || !ClientToScreen(hwnd, ref origin)) return default;
+        return new ScreenRect(origin.X, origin.Y, origin.X + rect.Right, origin.Y + rect.Bottom);
+    }
+
     public static double WindowScale(IntPtr hwnd) => Math.Max(1, GetDpiForWindow(hwnd)) / 96.0;
 
     /// <summary>客户区左上角相对窗口矩形的偏移（像素）。有非客户区边框时是 (2,2) 之类。</summary>
